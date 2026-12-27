@@ -13,10 +13,12 @@ Planejamento de estudos para o ENEM 2027, em cerca de um ano — sem curso fixo,
 
 São **83 aulas em PDF**, conteúdo original, uma por assunto, com teoria passo a passo, exemplos, armadilhas e 5 questões estilo ENEM com gabarito comentado — cobrindo os assuntos de janeiro a abril de 2027:
 
-- [`aulas/matematica/`](aulas/matematica/) — 16 aulas
-- [`aulas/linguagens/`](aulas/linguagens/) — 20 aulas (Português, Literatura, Inglês e Redação)
-- [`aulas/humanas/`](aulas/humanas/) — 25 aulas (História, Geografia, Filosofia e Sociologia)
-- [`aulas/natureza/`](aulas/natureza/) — 22 aulas (Biologia, Física e Química)
+**Índice completo, organizado por área e matéria: [Biblioteca de aulas](aulas.md)**
+
+- [Matemática](aulas.md#matemática-16-aulas) — 16 aulas
+- [Linguagens](aulas.md#linguagens-20-aulas) — 20 aulas (Português, Literatura, Inglês e Redação)
+- [Ciências Humanas](aulas.md#ciências-humanas-25-aulas) — 25 aulas (História, Geografia, Filosofia e Sociologia)
+- [Ciências da Natureza](aulas.md#ciências-da-natureza-22-aulas) — 22 aulas (Biologia, Física e Química)
 
 Cada bloco do cronograma tem a aula do assunto pronta para abrir, sem precisar procurar material fora.
 
