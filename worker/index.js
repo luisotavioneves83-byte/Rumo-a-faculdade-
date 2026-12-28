@@ -1,0 +1,313 @@
+// Rumo à Faculdade — login com contas + progresso na nuvem
+// Cloudflare Worker: API em /api/*, resto serve os arquivos do site (ASSETS).
+// Segredos (GOOGLE_CLIENT_SECRET) ficam só nas variáveis do painel do
+// Cloudflare — nunca neste arquivo, nunca no GitHub.
+
+const SESSION_DAYS = 60;
+const MAX_PROGRESS_BYTES = 512 * 1024;
+const PBKDF2_ITERATIONS = 100000;
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        return await handleApi(request, env, url);
+      } catch (err) {
+        return json({ error: "Erro interno. Tente de novo." }, 500);
+      }
+    }
+
+    // A página principal mora em /site/ (os PDFs das aulas ficam na raiz
+    // do repositório e a página aponta para ../nome.pdf).
+    if (url.pathname === "/") {
+      return Response.redirect(url.origin + "/site/", 302);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};
+
+async function handleApi(request, env, url) {
+  const path = url.pathname;
+  const method = request.method;
+
+  // Proteção simples contra pedidos vindos de outro site.
+  if (method !== "GET") {
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== url.origin) {
+      return json({ error: "Origem não permitida." }, 403);
+    }
+  }
+
+  if (path === "/api/me" && method === "GET") {
+    const user = await currentUser(request, env);
+    return json({ user: user ? publicUser(user) : null });
+  }
+
+  if (path === "/api/auth/register" && method === "POST") {
+    const body = await readJson(request);
+    const email = normalizeEmail(body.email);
+    const password = String(body.password || "");
+    const name = String(body.name || "").trim().slice(0, 80) || null;
+    if (!validEmail(email)) return json({ error: "E-mail inválido." }, 400);
+    if (password.length < 8)
+      return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
+
+    const existing = await env.DB.prepare(
+      "SELECT id, password_hash FROM users WHERE email = ?"
+    ).bind(email).first();
+    if (existing && existing.password_hash)
+      return json({ error: "Já existe conta com esse e-mail. Faça login." }, 409);
+
+    const salt = randomHex(16);
+    const hash = await hashPassword(password, salt);
+    let userId;
+    if (existing) {
+      // Conta criada antes pelo Google: só acrescenta a senha.
+      userId = existing.id;
+      await env.DB.prepare(
+        "UPDATE users SET password_hash = ?, password_salt = ?, name = COALESCE(name, ?) WHERE id = ?"
+      ).bind(hash, salt, name, userId).run();
+    } else {
+      userId = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO users (id, email, name, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)"
+      ).bind(userId, email, name, hash, salt).run();
+    }
+    const cookie = await createSession(env, userId);
+    return json({ user: { email, name } }, 201, { "Set-Cookie": cookie });
+  }
+
+  if (path === "/api/auth/login" && method === "POST") {
+    const body = await readJson(request);
+    const email = normalizeEmail(body.email);
+    const password = String(body.password || "");
+    const user = await env.DB.prepare(
+      "SELECT id, email, name, password_hash, password_salt FROM users WHERE email = ?"
+    ).bind(email).first();
+    if (!user || !user.password_hash)
+      return json({ error: "E-mail ou senha incorretos." }, 401);
+    const hash = await hashPassword(password, user.password_salt);
+    if (!timingSafeEqual(hash, user.password_hash))
+      return json({ error: "E-mail ou senha incorretos." }, 401);
+    const cookie = await createSession(env, user.id);
+    return json({ user: publicUser(user) }, 200, { "Set-Cookie": cookie });
+  }
+
+  if (path === "/api/auth/logout" && method === "POST") {
+    const token = cookieValue(request, "session");
+    if (token) {
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(await sha256Hex(token)).run();
+    }
+    return json({ ok: true }, 200, {
+      "Set-Cookie": "session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+    });
+  }
+
+  if (path === "/api/auth/google" && method === "GET") {
+    if (!env.GOOGLE_CLIENT_ID)
+      return json({ error: "Login com Google ainda não configurado." }, 503);
+    const state = randomHex(16);
+    const params = new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID,
+      redirect_uri: url.origin + "/api/auth/google/callback",
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      prompt: "select_account",
+    });
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: "https://accounts.google.com/o/oauth2/v2/auth?" + params,
+        "Set-Cookie":
+          "oauth_state=" + state +
+          "; Path=/api/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=600",
+      },
+    });
+  }
+
+  if (path === "/api/auth/google/callback" && method === "GET") {
+    const code = url.searchParams.get("code");
+    const state = url.searchParams.get("state");
+    const expected = cookieValue(request, "oauth_state");
+    if (!code || !state || !expected || state !== expected) {
+      return Response.redirect(url.origin + "/site/?login=erro", 302);
+    }
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: url.origin + "/api/auth/google/callback",
+        grant_type: "authorization_code",
+      }),
+    });
+    if (!tokenRes.ok) return Response.redirect(url.origin + "/site/?login=erro", 302);
+    const tokens = await tokenRes.json();
+
+    const infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: "Bearer " + tokens.access_token },
+    });
+    if (!infoRes.ok) return Response.redirect(url.origin + "/site/?login=erro", 302);
+    const info = await infoRes.json();
+    const email = normalizeEmail(info.email);
+    if (!email || info.email_verified === false)
+      return Response.redirect(url.origin + "/site/?login=erro", 302);
+
+    let user = await env.DB.prepare(
+      "SELECT id, email, name FROM users WHERE google_sub = ? OR email = ?"
+    ).bind(info.sub, email).first();
+    if (!user) {
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO users (id, email, name, google_sub) VALUES (?, ?, ?, ?)"
+      ).bind(id, email, info.name || null, info.sub).run();
+      user = { id, email, name: info.name || null };
+    } else {
+      await env.DB.prepare(
+        "UPDATE users SET google_sub = COALESCE(google_sub, ?), name = COALESCE(name, ?) WHERE id = ?"
+      ).bind(info.sub, info.name || null, user.id).run();
+    }
+    const cookie = await createSession(env, user.id);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: url.origin + "/site/?login=ok",
+        "Set-Cookie": cookie,
+      },
+    });
+  }
+
+  if (path === "/api/progress" && method === "GET") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    const row = await env.DB.prepare(
+      "SELECT data, updated_at FROM progress WHERE user_id = ?"
+    ).bind(user.id).first();
+    return json({
+      data: row ? JSON.parse(row.data) : null,
+      updated_at: row ? row.updated_at : null,
+    });
+  }
+
+  if (path === "/api/progress" && method === "PUT") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    const text = await request.text();
+    if (text.length > MAX_PROGRESS_BYTES)
+      return json({ error: "Progresso grande demais." }, 413);
+    let data;
+    try { data = JSON.parse(text); } catch { return json({ error: "JSON inválido." }, 400); }
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      return json({ error: "Formato inválido." }, 400);
+    await env.DB.prepare(
+      `INSERT INTO progress (user_id, data, updated_at)
+       VALUES (?, ?, datetime('now'))
+       ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
+    ).bind(user.id, JSON.stringify(data)).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Rota não encontrada." }, 404);
+}
+
+// ---------- sessões ----------
+
+async function createSession(env, userId) {
+  const token = randomHex(32);
+  const expires = new Date(Date.now() + SESSION_DAYS * 86400000)
+    .toISOString().replace("T", " ").slice(0, 19);
+  await env.DB.prepare(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)"
+  ).bind(await sha256Hex(token), userId, expires).run();
+  return (
+    "session=" + token +
+    "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + SESSION_DAYS * 86400
+  );
+}
+
+async function currentUser(request, env) {
+  const token = cookieValue(request, "session");
+  if (!token) return null;
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.email, u.name FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > datetime('now')`
+  ).bind(await sha256Hex(token)).first();
+  return row || null;
+}
+
+function publicUser(user) {
+  return { email: user.email, name: user.name || null };
+}
+
+// ---------- utilidades ----------
+
+function json(obj, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
+  });
+}
+
+async function readJson(request) {
+  try { return await request.json(); } catch { return {}; }
+}
+
+function normalizeEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+
+function validEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+}
+
+function cookieValue(request, name) {
+  const header = request.headers.get("Cookie") || "";
+  for (const part of header.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return rest.join("=");
+  }
+  return null;
+}
+
+function randomHex(bytes) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(text)
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashPassword(password, saltHex) {
+  const salt = Uint8Array.from(
+    saltHex.match(/.{2}/g).map((h) => parseInt(h, 16))
+  );
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERATIONS },
+    key, 256
+  );
+  return [...new Uint8Array(bits)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
