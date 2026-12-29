@@ -1585,12 +1585,12 @@ function renderPronuncia(){
   var tema = data.temas[temaIdx] || data.temas[0];
   if (S.duo){
     $("view-pronuncia").innerHTML = "<section aria-label='Treino de pronúncia' style='padding-top:8px'>" +
-      "<h2 class='titulo-secao'>🦉 Treino de pronúncia</h2>" + duoHtml() + "</section>";
+      "<h2 class='titulo-secao'>🦉 Treino de linguagens</h2>" + duoHtml() + "</section>";
     return;
   }
   var pst = pronState();
   var html = "<section aria-label='Pronúncia' style='padding-top:8px'>" +
-    "<h2 class='titulo-secao'>🔊 Pronúncia</h2>" +
+    "<h2 class='titulo-secao'>🗣️ Linguagens</h2>" +
     "<p style='font-weight:800;margin-top:6px'>⭐ " + pst.xp + " XP · Nível " + (Math.floor(pst.xp/100)+1) + "</p>" +
     "<p class='sub-dim' style='margin-top:4px'>As palavras e frases são das nossas aulas: escolha a aula, toque no 🔊 para ouvir, repita em voz alta e depois ouça a frase. O botão 🐢 fala devagar.</p>" +
     "<div class='filtros' role='group' aria-label='Língua' style='margin-top:12px'>" +
@@ -1627,7 +1627,7 @@ function renderRanking(){
   else $("ranking-root").innerHTML = "<p class='sub-dim'>Carregando ranking…</p>";
 }
 var TABS = [["hoje","🏠","Hoje"],["semana","📅","Semana"],["progresso","📈","Progresso"],
-            ["erros","📓","Erros"],["simulado","📝","Simulado"],["pronuncia","🔊","Pronúncia"],["ranking","🏆","Ranking"]];
+            ["erros","📓","Erros"],["simulado","📝","Simulado"],["pronuncia","🗣️","Linguagens"],["ranking","🏆","Ranking"]];
 function renderTabs(){
   var pending = S.errors.filter(function(e){ return !e.reviewed; }).length;
   $("abas").innerHTML = TABS.map(function(t){
@@ -1723,7 +1723,7 @@ document.addEventListener("click", function(ev){
     if (S.duo.answered === null){
       S.duo.answered = Number(el.getAttribute("data-i"));
       if (S.duo.options[S.duo.answered].w === S.duo.current.w){ S.duo.hits++; pronState().xp += 10; }
-      else S.duo.misses++;
+      else { S.duo.misses++; S.duo.queue.push(S.duo.current); S.duo.total++; }
       render();
     }
   }
