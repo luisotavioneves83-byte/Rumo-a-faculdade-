@@ -66,9 +66,9 @@
     }).then(function (r) {
       if (!r.ok) throw new Error("save");
       lastSaved = text;
-      setStatus("Progresso salvo na nuvem ✓");
+      setStatus("✓ salvo");
     }).catch(function () {
-      setStatus("Sem conexão — tento salvar de novo já já.");
+      setStatus("sem conexão…");
       clearTimeout(saveTimer);
       saveTimer = setTimeout(saveNow, 8000);
     });
@@ -97,9 +97,8 @@
     bar = document.createElement("div");
     bar.id = "auth-bar";
     bar.style.cssText =
-      "display:flex;flex-wrap:wrap;align-items:center;gap:8px;" +
-      "padding:10px 12px;margin:0 0 12px;border:1px solid var(--border,#dde3ee);" +
-      "border-radius:14px;background:var(--surface,#fff);font-size:14px";
+      "display:flex;align-items:center;gap:8px;" +
+      "padding:6px 4px;margin:0 0 8px;font-size:13px;min-height:2.5rem";
     var main = document.querySelector("main") || document.body;
     main.insertBefore(bar, main.firstChild);
     drawBar();
@@ -125,30 +124,38 @@
 
     if (!user) {
       var label = document.createElement("span");
-      label.textContent = "Entre para salvar seu progresso na nuvem:";
-      label.style.fontWeight = "800";
+      label.textContent = "☁️ Salve seu progresso na nuvem";
+      label.style.cssText = "font-weight:700;color:var(--dim,#66738c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
       bar.appendChild(label);
 
-      var google = btn("Entrar com Google", true);
-      google.addEventListener("click", function () {
-        window.location.href = "/api/auth/google";
-      });
-      bar.appendChild(google);
-
-      var email = btn("E-mail e senha", false);
-      email.addEventListener("click", openModal);
-      bar.appendChild(email);
+      var enter = btn("Entrar", true);
+      enter.style.marginLeft = "auto";
+      enter.style.minHeight = "2.25rem";
+      enter.style.padding = "6px 16px";
+      enter.addEventListener("click", openModal);
+      bar.appendChild(enter);
     } else {
+      var avatar = document.createElement("span");
+      var initial = (user.name || user.email || "?").trim().charAt(0).toUpperCase();
+      avatar.textContent = initial;
+      avatar.style.cssText =
+        "width:28px;height:28px;border-radius:50%;flex:none;display:flex;" +
+        "align-items:center;justify-content:center;font-weight:900;font-size:13px;" +
+        "background:var(--accent,#1b2a4a);color:var(--on-accent,#fff)";
+      bar.appendChild(avatar);
+
       var hello = document.createElement("span");
-      hello.textContent =
-        "Olá, " + (user.name || user.email) + " 👋";
-      hello.style.fontWeight = "800";
+      hello.textContent = user.name || user.email;
+      hello.style.cssText = "font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
       bar.appendChild(hello);
       bar.appendChild(statusEl);
-      setStatus("Progresso salvo na nuvem ✓");
+      statusEl.style.whiteSpace = "nowrap";
+      setStatus("✓ salvo");
 
       var out = btn("Sair", false);
       out.style.marginLeft = "auto";
+      out.style.minHeight = "2.25rem";
+      out.style.padding = "6px 12px";
       out.addEventListener("click", function () {
         saveNow().then(function () {
           return fetch("/api/auth/logout", { method: "POST" });
@@ -400,7 +407,7 @@
       .then(function (res) {
         if (res && res.data) {
           applyProgress(res.data);
-          setStatus("Progresso carregado da nuvem ✓");
+          setStatus("✓ salvo");
         } else {
           /* Conta nova: sobe o que já estiver na tela. */
           lastSaved = "";
