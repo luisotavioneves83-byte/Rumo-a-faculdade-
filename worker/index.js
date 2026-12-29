@@ -183,6 +183,86 @@ async function handleApi(request, env, url) {
     });
   }
 
+  if (path.startsWith("/api/ranking")) {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    await ensureRankingTables(env);
+
+    if (path === "/api/ranking" && method === "GET") {
+      const groups = await env.DB.prepare(
+        `SELECT g.id, g.name, g.code FROM ranking_groups g
+         JOIN ranking_members m ON m.group_id = g.id
+         WHERE m.user_id = ? ORDER BY g.created_at`
+      ).bind(user.id).all();
+      const out = [];
+      for (const g of groups.results || []) {
+        const members = await env.DB.prepare(
+          `SELECT u.id, u.name, u.email, p.data FROM ranking_members m
+           JOIN users u ON u.id = m.user_id
+           LEFT JOIN progress p ON p.user_id = u.id
+           WHERE m.group_id = ?`
+        ).bind(g.id).all();
+        const ranking = (members.results || []).map((m) => {
+          const score = weeklyScore(m.data);
+          return {
+            name: displayName(m),
+            minutes: score.minutes,
+            checks: score.checks,
+            me: m.id === user.id,
+          };
+        }).sort((a, b) => b.minutes - a.minutes || b.checks - a.checks);
+        out.push({ id: g.id, name: g.name, code: g.code, ranking });
+      }
+      return json({ groups: out, week: currentWeek() });
+    }
+
+    if (path === "/api/ranking/groups" && method === "POST") {
+      const body = await readJson(request);
+      const name = String(body.name || "").trim().slice(0, 60);
+      if (!name) return json({ error: "Dê um nome ao grupo." }, 400);
+      let code = null;
+      for (let i = 0; i < 8 && !code; i++) {
+        const candidate = randomCode(6);
+        const clash = await env.DB.prepare(
+          "SELECT id FROM ranking_groups WHERE code = ?"
+        ).bind(candidate).first();
+        if (!clash) code = candidate;
+      }
+      if (!code) return json({ error: "Tente de novo." }, 500);
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO ranking_groups (id, name, code, created_by) VALUES (?, ?, ?, ?)"
+      ).bind(id, name, code, user.id).run();
+      await env.DB.prepare(
+        "INSERT INTO ranking_members (group_id, user_id) VALUES (?, ?)"
+      ).bind(id, user.id).run();
+      return json({ group: { id, name, code } }, 201);
+    }
+
+    if (path === "/api/ranking/join" && method === "POST") {
+      const body = await readJson(request);
+      const code = String(body.code || "").trim().toUpperCase();
+      const group = await env.DB.prepare(
+        "SELECT id, name, code FROM ranking_groups WHERE code = ?"
+      ).bind(code).first();
+      if (!group) return json({ error: "Código não encontrado. Confira e tente de novo." }, 404);
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO ranking_members (group_id, user_id) VALUES (?, ?)"
+      ).bind(group.id, user.id).run();
+      return json({ group });
+    }
+
+    if (path === "/api/ranking/leave" && method === "POST") {
+      const body = await readJson(request);
+      await env.DB.prepare(
+        "DELETE FROM ranking_members WHERE group_id = ? AND user_id = ?"
+      ).bind(String(body.group_id || ""), user.id).run();
+      return json({ ok: true });
+    }
+
+    return json({ error: "Rota não encontrada." }, 404);
+  }
+
   if (path === "/api/progress" && method === "GET") {
     const user = await currentUser(request, env);
     if (!user) return json({ error: "Faça login primeiro." }, 401);
@@ -214,6 +294,79 @@ async function handleApi(request, env, url) {
   }
 
   return json({ error: "Rota não encontrada." }, 404);
+}
+
+// ---------- ranking entre amigos ----------
+
+async function ensureRankingTables(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS ranking_groups (
+       id TEXT PRIMARY KEY,
+       name TEXT NOT NULL,
+       code TEXT NOT NULL UNIQUE,
+       created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  ).run();
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS ranking_members (
+       group_id TEXT NOT NULL REFERENCES ranking_groups(id) ON DELETE CASCADE,
+       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+       PRIMARY KEY (group_id, user_id)
+     )`
+  ).run();
+}
+
+function displayName(user) {
+  if (user.name) return user.name;
+  return String(user.email || "Estudante").split("@")[0];
+}
+
+function randomCode(length) {
+  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const buf = new Uint8Array(length);
+  crypto.getRandomValues(buf);
+  return [...buf].map((b) => alphabet[b % alphabet.length]).join("");
+}
+
+/* Semana atual (segunda a domingo) no fuso de São Paulo. */
+function currentWeek() {
+  const now = new Date(
+    new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" })
+  );
+  const day = (now.getDay() + 6) % 7; // segunda = 0
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - day);
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  const fmt = (d) =>
+    d.getFullYear() + "-" +
+    String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0");
+  return { start: fmt(monday), end: fmt(sunday) };
+}
+
+/* Minutos de cronômetro + checks da semana, a partir do progresso salvo.
+   Chaves têm o formato "2027-01-21|manha|Matemática". */
+function weeklyScore(dataText) {
+  let data = null;
+  try { data = dataText ? JSON.parse(dataText) : null; } catch { data = null; }
+  if (!data) return { minutes: 0, checks: 0 };
+  const week = currentWeek();
+  const inWeek = (key) => {
+    const date = String(key).slice(0, 10);
+    return date >= week.start && date <= week.end;
+  };
+  let seconds = 0;
+  for (const [key, timer] of Object.entries(data.timers || {})) {
+    if (!inWeek(key) || !timer) continue;
+    const sec = Number(timer.sec) || 0;
+    seconds += Math.min(Math.max(sec, 0), 2 * 3600); // teto de 2h por bloco
+  }
+  let checks = 0;
+  for (const [key, done] of Object.entries(data.checks || {})) {
+    if (done && inWeek(key)) checks++;
+  }
+  return { minutes: Math.floor(seconds / 60), checks };
 }
 
 // ---------- sessões ----------
