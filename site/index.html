@@ -1510,13 +1510,88 @@ function speak(text, lang, slow){
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }catch(e){}
 }
+/* ===== Treino de pronúncia tipo Duolingo ===== */
+function pronState(){ if(!S.pron) S.pron={xp:0,done:{}}; return S.pron; }
+function shuffle(a){ a=a.slice(); for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;} return a; }
+function startDuo(lang,temaIdx){
+  var tema=PRON[lang].temas[temaIdx];
+  var items=shuffle(tema.palavras).slice(0,10);
+  S.duo={lang:lang,tema:temaIdx,queue:items,total:items.length,hits:0,misses:0,current:null,options:null,answered:null,type:null};
+  nextDuo();
+}
+function nextDuo(){
+  var d=S.duo; if(!d) return;
+  if(!d.queue.length){ d.current=null; return; }
+  d.current=d.queue.shift(); d.answered=null;
+  d.type=["ouvir-traduzir","ouvir-palavra","traduzir-palavra"][Math.floor(Math.random()*3)];
+  var pool=PRON[d.lang].temas[d.tema].palavras.filter(function(p){return p.w!==d.current.w;});
+  d.options=shuffle([d.current].concat(shuffle(pool).slice(0,3)));
+}
+function duoHtml(){
+  var d=S.duo, st=pronState();
+  if(!d.current){
+    var pct=Math.round(100*d.hits/Math.max(1,d.hits+d.misses));
+    return "<div class='card' style='padding:22px;text-align:center;margin-top:14px'>" +
+      "<div style='font-size:44px'>🎉</div><h3 class='titulo-sub'>Lição completa!</h3>" +
+      "<p class='sub-dim' style='margin-top:6px'>Você acertou "+d.hits+" de "+(d.hits+d.misses)+" ("+pct+"%) · +"+(d.hits*10)+" XP</p>" +
+      "<p style='font-weight:800;margin-top:8px'>⭐ "+st.xp+" XP no total · Nível "+(Math.floor(st.xp/100)+1)+"</p>" +
+      "<div style='display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap'>" +
+      "<button type='button' class='btn btn-accent' data-action='duo-again'>Treinar de novo</button>" +
+      "<button type='button' class='btn btn-outline' data-action='duo-close'>Voltar</button></div></div>";
+  }
+  var done=d.total-d.queue.length-1;
+  var prompt, sub;
+  if(d.type==="ouvir-traduzir"){ prompt="🔊 Ouça e escolha a tradução"; sub="Toque no alto-falante quantas vezes quiser"; }
+  else if(d.type==="ouvir-palavra"){ prompt="🔊 Ouça e escolha o que você ouviu"; sub="Preste atenção nos sons"; }
+  else { prompt="Como se fala isto?"; sub=d.current.t; }
+  var html="<div style='margin-top:14px'>" +
+    "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+    "<button type='button' class='link-btn' data-action='duo-close'>✕ Sair</button>" +
+    "<span style='font-weight:800'>⭐ "+st.xp+" XP</span></div>" +
+    "<div style='height:12px;border-radius:99px;background:var(--track,#e5e7eb);margin-top:10px;overflow:hidden'>" +
+    "<div style='height:100%;width:"+Math.round(100*done/d.total)+"%;background:#58cc02;border-radius:99px;transition:width .3s'></div></div>" +
+    "<h3 class='titulo-sub' style='margin-top:18px'>"+prompt+"</h3>" +
+    "<p class='sub-dim' style='margin-top:4px'>"+esc(sub)+"</p>";
+  if(d.type!=="traduzir-palavra")
+    html+="<div style='display:flex;gap:8px;margin-top:14px'>" +
+      "<button type='button' class='btn btn-accent' style='font-size:20px;padding:14px 22px' data-action='duo-say'>🔊</button>" +
+      "<button type='button' class='btn btn-outline' style='font-size:20px;padding:14px 18px' data-action='duo-slow'>🐢</button></div>";
+  html+="<div style='display:grid;gap:10px;margin-top:16px'>";
+  d.options.forEach(function(o,i){
+    var label=d.type==="ouvir-traduzir"?o.t:o.w;
+    var style="text-align:left;padding:16px;font-size:16px;font-weight:700";
+    if(d.answered!==null){
+      if(o.w===d.current.w) style+=";background:#d7ffb8;border-color:#58cc02;color:#1a3c00";
+      else if(i===d.answered) style+=";background:#ffdfe0;border-color:#ff4b4b;color:#5c0000";
+    }
+    html+="<button type='button' class='btn btn-outline' style='"+style+"' data-action='duo-pick' data-i='"+i+"'>"+esc(label)+"</button>";
+  });
+  html+="</div>";
+  if(d.answered!==null){
+    var right=d.options[d.answered].w===d.current.w;
+    html+="<div class='card' style='margin-top:16px;padding:16px;background:"+(right?"#d7ffb8":"#ffdfe0")+"'>" +
+      "<b>"+(right?"✅ Muito bem! +10 XP":"❌ Quase! O certo é: "+esc(d.current.w)+" = "+esc(d.current.t))+"</b>" +
+      "<p style='margin-top:6px'>"+esc(d.current.ex)+" <button type='button' class='link-btn' data-action='duo-ex'>🔊 frase</button></p>" +
+      "<p class='sub-dim' style='font-size:13px'>"+esc(d.current.ext)+"</p>" +
+      "<button type='button' class='btn btn-accent' style='margin-top:12px;width:100%' data-action='duo-next'>Continuar</button></div>";
+  }
+  return html+"</div>";
+}
+
 function renderPronuncia(){
   var lang = S.pronLang || (S.lang === "Espanhol" ? "es" : "en");
   var data = PRON[lang];
   var temaIdx = S.pronTema || 0;
   var tema = data.temas[temaIdx] || data.temas[0];
+  if (S.duo){
+    $("view-pronuncia").innerHTML = "<section aria-label='Treino de pronúncia' style='padding-top:8px'>" +
+      "<h2 class='titulo-secao'>🦉 Treino de pronúncia</h2>" + duoHtml() + "</section>";
+    return;
+  }
+  var pst = pronState();
   var html = "<section aria-label='Pronúncia' style='padding-top:8px'>" +
     "<h2 class='titulo-secao'>🔊 Pronúncia</h2>" +
+    "<p style='font-weight:800;margin-top:6px'>⭐ " + pst.xp + " XP · Nível " + (Math.floor(pst.xp/100)+1) + "</p>" +
     "<p class='sub-dim' style='margin-top:4px'>As palavras e frases são das nossas aulas: escolha a aula, toque no 🔊 para ouvir, repita em voz alta e depois ouça a frase. O botão 🐢 fala devagar.</p>" +
     "<div class='filtros' role='group' aria-label='Língua' style='margin-top:12px'>" +
     "<button type='button' data-action='pron-lang' data-lang='en' aria-pressed='" + (lang==="en") + "'>🇺🇸 Inglês</button>" +
@@ -1525,7 +1600,9 @@ function renderPronuncia(){
     data.temas.map(function(t,i){
       return "<button type='button' data-action='pron-tema' data-tema='" + i + "' aria-pressed='" + (i===temaIdx) + "'>" + esc(t.tema) + "</button>";
     }).join("") + "</div>" +
-    "<h3 class='titulo-sub' style='margin-top:18px'>" + esc(tema.tema) + " · " + tema.palavras.length + " palavras</h3>" +
+    "<h3 class='titulo-sub' style='margin-top:18px'>" + esc(tema.tema) + " · " + tema.palavras.length + " palavras" +
+    (pst.done[lang+"|"+temaIdx] ? " · ✅ lição feita" : "") + "</h3>" +
+    "<button type='button' class='btn btn-accent' style='margin-top:10px;width:100%;padding:14px;font-size:16px;background:#58cc02' data-action='duo-start'>🦉 Treinar esta aula (10 exercícios)</button>" +
     tema.palavras.map(function(p,i){
       return "<div class='card' style='margin-top:10px;padding:14px'>" +
         "<div style='display:flex;justify-content:space-between;align-items:center;gap:10px'>" +
@@ -1636,6 +1713,25 @@ document.addEventListener("click", function(ev){
   if (action === "tab") openTab(el.getAttribute("data-tab"));
   else if (action === "pron-lang"){ S.pronLang = el.getAttribute("data-lang"); S.pronTema = 0; render(); }
   else if (action === "pron-tema"){ S.pronTema = Number(el.getAttribute("data-tema")); render(); }
+  else if (action === "duo-start"){ startDuo(S.pronLang || (S.lang === "Espanhol" ? "es" : "en"), S.pronTema || 0); render(); }
+  else if (action === "duo-close"){ S.duo = null; render(); }
+  else if (action === "duo-again"){ startDuo(S.duo.lang, S.duo.tema); render(); }
+  else if (action === "duo-say"){ speak(S.duo.current.w, S.duo.lang, false); }
+  else if (action === "duo-slow"){ speak(S.duo.current.w, S.duo.lang, true); }
+  else if (action === "duo-ex"){ speak(S.duo.current.ex, S.duo.lang, false); }
+  else if (action === "duo-pick"){
+    if (S.duo.answered === null){
+      S.duo.answered = Number(el.getAttribute("data-i"));
+      if (S.duo.options[S.duo.answered].w === S.duo.current.w){ S.duo.hits++; pronState().xp += 10; }
+      else S.duo.misses++;
+      render();
+    }
+  }
+  else if (action === "duo-next"){
+    nextDuo();
+    if (!S.duo.current) pronState().done[S.duo.lang+"|"+S.duo.tema] = true;
+    render();
+  }
   else if (action.indexOf("pron-") === 0){
     var plang = S.pronLang || (S.lang === "Espanhol" ? "es" : "en");
     var pitem = PRON[plang].temas[S.pronTema || 0].palavras[Number(el.getAttribute("data-i"))];
