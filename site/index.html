@@ -1157,12 +1157,42 @@ function renderErros(){
     "<p class='sub-dim' style='margin-top:6px;font-size:14px'>" +
     (isSaturday ? "🗓️ Hoje é sábado, dia livre de revisão: passe pelos cartões dos seus erros anotados."
       : "Cartões viráveis dos seus erros anotados. Dica: sábado, dia livre, é o dia de revisar a fila.") + "</p>";
+  /* escolher matérias dos flashcards */
+  var errSubjects = [];
+  S.errors.forEach(function(e){ if (errSubjects.indexOf(e.subject) === -1) errSubjects.push(e.subject); });
+  if (errSubjects.length){
+    if (!S.flashSubjects) S.flashSubjects = [];
+    html += "<p class='sub-dim' style='margin-top:12px;font-size:13px;font-weight:700'>" +
+      "Escolha as matérias que você errou pra refazer os flashcards delas:</p>" +
+      "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px'>";
+    errSubjects.sort().forEach(function(sub){
+      var totalSub = S.errors.filter(function(e){ return e.subject === sub; }).length;
+      var pendSub = pending.filter(function(e){ return e.subject === sub; }).length;
+      var sel = S.flashSubjects.indexOf(sub) !== -1;
+      html += "<button type='button' data-action='flash-subject' data-subject='" + esc(sub) +
+        "' aria-pressed='" + sel + "' style='min-height:2.5rem;padding:6px 14px;border-radius:999px;" +
+        "font-weight:800;cursor:pointer;border:1px solid var(--border,#dde3ee);" +
+        (sel ? "background:var(--accent,#1b2a4a);color:var(--on-accent,#fff)"
+             : "background:none;color:inherit") + "'>" +
+        (sel ? "✓ " : "") + esc(sub) + " · " + pendSub + "/" + totalSub + "</button>";
+    });
+    html += "</div><p class='sub-dim' style='margin-top:6px;font-size:12px'>" +
+      (S.flashSubjects.length
+        ? "Refazendo só: " + S.flashSubjects.map(esc).join(", ") + ". Toque de novo pra tirar."
+        : "Nenhuma escolhida = refaz todas as matérias.") + "</p>";
+  }
   if (!S.errors.length){
     html += "<p class='sub-dim' style='margin-top:10px'>Anote um erro abaixo e ele vira um flashcard aqui automaticamente.</p>";
   } else if (!S.flashQueue){
+    var chosen = (S.flashSubjects && S.flashSubjects.length)
+      ? S.errors.filter(function(e){ return S.flashSubjects.indexOf(e.subject) !== -1; })
+      : S.errors;
+    var chosenPending = chosen.filter(function(e){ return !e.reviewed; });
+    var nCards = chosenPending.length ? chosenPending.length : chosen.length;
     html += "<button type='button' class='btn btn-accent' style='margin-top:12px;width:100%' data-action='flash-start'>" +
-      (pending.length ? "▶ Revisar " + pending.length + " " + (pending.length===1 ? "cartão pendente" : "cartões pendentes")
-        : "✓ Tudo revisado — revisar todos de novo") + "</button>";
+      "▶ Refazer " + nCards + " " + (nCards===1 ? "flashcard" : "flashcards") +
+      (S.flashSubjects && S.flashSubjects.length ? " de " + S.flashSubjects.map(esc).join(", ") : "") +
+      "</button>";
   } else if (!S.flashQueue.length){
     html += "<p style='margin-top:12px;font-weight:700'>🎉 Fila terminada: " + S.flashHits + " " +
       (S.flashHits===1 ? "acerto" : "acertos") +
@@ -1624,9 +1654,20 @@ document.addEventListener("click", function(ev){
     if (S.checklist[ck]) delete S.checklist[ck]; else S.checklist[ck] = true;
     render();
   }
+  else if (action === "flash-subject"){
+    if (!S.flashSubjects) S.flashSubjects = [];
+    var sub = el.getAttribute("data-subject");
+    var idx = S.flashSubjects.indexOf(sub);
+    if (idx === -1) S.flashSubjects.push(sub); else S.flashSubjects.splice(idx, 1);
+    S.flashQueue = null;
+    render();
+  }
   else if (action === "flash-start"){
-    var pending = S.errors.filter(function(e){ return !e.reviewed; });
-    var source = pending.length ? pending : S.errors;
+    var pool = (S.flashSubjects && S.flashSubjects.length)
+      ? S.errors.filter(function(e){ return S.flashSubjects.indexOf(e.subject) !== -1; })
+      : S.errors;
+    var pending = pool.filter(function(e){ return !e.reviewed; });
+    var source = pending.length ? pending : pool;
     S.flashQueue = source.map(function(e){ return e.id; });
     S.flashFlipped = false; S.flashHits = 0; S.flashMisses = 0;
     render();
