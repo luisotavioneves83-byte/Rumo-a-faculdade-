@@ -183,84 +183,23 @@ async function handleApi(request, env, url) {
     });
   }
 
-  if (path.startsWith("/api/ranking")) {
+  if (path === "/api/ranking" && method === "GET") {
     const user = await currentUser(request, env);
     if (!user) return json({ error: "Faça login primeiro." }, 401);
-    await ensureRankingTables(env);
-
-    if (path === "/api/ranking" && method === "GET") {
-      const groups = await env.DB.prepare(
-        `SELECT g.id, g.name, g.code FROM ranking_groups g
-         JOIN ranking_members m ON m.group_id = g.id
-         WHERE m.user_id = ? ORDER BY g.created_at`
-      ).bind(user.id).all();
-      const out = [];
-      for (const g of groups.results || []) {
-        const members = await env.DB.prepare(
-          `SELECT u.id, u.name, u.email, p.data FROM ranking_members m
-           JOIN users u ON u.id = m.user_id
-           LEFT JOIN progress p ON p.user_id = u.id
-           WHERE m.group_id = ?`
-        ).bind(g.id).all();
-        const ranking = (members.results || []).map((m) => {
-          const score = weeklyScore(m.data);
-          return {
-            name: displayName(m),
-            minutes: score.minutes,
-            checks: score.checks,
-            me: m.id === user.id,
-          };
-        }).sort((a, b) => b.minutes - a.minutes || b.checks - a.checks);
-        out.push({ id: g.id, name: g.name, code: g.code, ranking });
-      }
-      return json({ groups: out, week: currentWeek() });
-    }
-
-    if (path === "/api/ranking/groups" && method === "POST") {
-      const body = await readJson(request);
-      const name = String(body.name || "").trim().slice(0, 60);
-      if (!name) return json({ error: "Dê um nome ao grupo." }, 400);
-      let code = null;
-      for (let i = 0; i < 8 && !code; i++) {
-        const candidate = randomCode(6);
-        const clash = await env.DB.prepare(
-          "SELECT id FROM ranking_groups WHERE code = ?"
-        ).bind(candidate).first();
-        if (!clash) code = candidate;
-      }
-      if (!code) return json({ error: "Tente de novo." }, 500);
-      const id = crypto.randomUUID();
-      await env.DB.prepare(
-        "INSERT INTO ranking_groups (id, name, code, created_by) VALUES (?, ?, ?, ?)"
-      ).bind(id, name, code, user.id).run();
-      await env.DB.prepare(
-        "INSERT INTO ranking_members (group_id, user_id) VALUES (?, ?)"
-      ).bind(id, user.id).run();
-      return json({ group: { id, name, code } }, 201);
-    }
-
-    if (path === "/api/ranking/join" && method === "POST") {
-      const body = await readJson(request);
-      const code = String(body.code || "").trim().toUpperCase();
-      const group = await env.DB.prepare(
-        "SELECT id, name, code FROM ranking_groups WHERE code = ?"
-      ).bind(code).first();
-      if (!group) return json({ error: "Código não encontrado. Confira e tente de novo." }, 404);
-      await env.DB.prepare(
-        "INSERT OR IGNORE INTO ranking_members (group_id, user_id) VALUES (?, ?)"
-      ).bind(group.id, user.id).run();
-      return json({ group });
-    }
-
-    if (path === "/api/ranking/leave" && method === "POST") {
-      const body = await readJson(request);
-      await env.DB.prepare(
-        "DELETE FROM ranking_members WHERE group_id = ? AND user_id = ?"
-      ).bind(String(body.group_id || ""), user.id).run();
-      return json({ ok: true });
-    }
-
-    return json({ error: "Rota não encontrada." }, 404);
+    const rows = await env.DB.prepare(
+      `SELECT u.id, u.name, u.email, p.data FROM users u
+       LEFT JOIN progress p ON p.user_id = u.id`
+    ).all();
+    const ranking = (rows.results || []).map((m) => {
+      const score = weeklyScore(m.data);
+      return {
+        name: displayName(m),
+        minutes: score.minutes,
+        checks: score.checks,
+        me: m.id === user.id,
+      };
+    }).sort((a, b) => b.minutes - a.minutes || b.checks - a.checks);
+    return json({ ranking, week: currentWeek() });
   }
 
   if (path === "/api/progress" && method === "GET") {

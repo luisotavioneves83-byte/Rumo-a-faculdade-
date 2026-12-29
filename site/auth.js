@@ -187,9 +187,9 @@
       "padding:14px 16px;margin:0 0 12px;border:1px solid var(--border,#dde3ee);" +
       "border-radius:14px;background:var(--surface,#fff);font-size:14px;display:grid;gap:12px";
     if (!user) {
-      drawRanking("<h2 style='margin:0;font-size:17px'>🏆 Ranking da semana</h2>" +
-        "<p style='margin:0'>Entre na sua conta lá em cima para criar um grupo " +
-        "e disputar o ranking com seus amigos.</p>");
+      drawRanking("<h2 style='margin:0;font-size:17px'>🏆 Ranking geral da semana</h2>" +
+        "<p style='margin:0'>Entre na sua conta lá em cima para aparecer no ranking " +
+        "e disputar com todo mundo que estuda aqui.</p>");
       return;
     }
     drawRanking("Carregando ranking…");
@@ -218,88 +218,29 @@
       return fetch("/api/ranking");
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (!rankPanel) return;
-      var html = "<h2 style='margin:0;font-size:17px'>🏆 Ranking da semana</h2>" +
-        "<p style='margin:0;color:var(--dim,#66738c)'>Vale os minutos de cronômetro " +
-        "e os checks de segunda a domingo. Quem entrar no seu grupo vê só seu nome, " +
-        "minutos e checks.</p>";
-      if (!res.groups || !res.groups.length) {
-        html += "<p style='margin:0'>Você ainda não está em nenhum grupo. " +
-          "Crie um e mande o código pros amigos, ou entre com o código de alguém.</p>";
-      }
-      (res.groups || []).forEach(function (g) {
-        html += "<div style='border-top:1px solid var(--border,#dde3ee);padding-top:10px'>" +
-          "<p style='margin:0 0 6px;font-weight:800'>" + escHtml(g.name) +
-          " · código <strong>" + escHtml(g.code) + "</strong></p><ol style='margin:0;padding-left:22px;display:grid;gap:4px'>";
-        g.ranking.forEach(function (m, i) {
+      var html = "<h2 style='margin:0;font-size:17px'>🏆 Ranking geral da semana</h2>" +
+        "<p style='margin:0;color:var(--dim,#66738c)'>Todo mundo que estuda aqui aparece. " +
+        "Vale os minutos de cronômetro e os checks de segunda a domingo. " +
+        "Os outros veem só seu nome, minutos e checks.</p>";
+      var list = res.ranking || [];
+      if (!list.length) {
+        html += "<p style='margin:0'>Ainda não tem ninguém no ranking. " +
+          "Estude um bloco com o cronômetro e seja o primeiro.</p>";
+      } else {
+        html += "<ol style='margin:0;padding-left:22px;display:grid;gap:6px'>";
+        list.forEach(function (m, i) {
           var medal = i === 0 ? "🥇 " : i === 1 ? "🥈 " : i === 2 ? "🥉 " : "";
           html += "<li" + (m.me ? " style='font-weight:800'" : "") + ">" + medal +
             escHtml(m.name) + (m.me ? " (você)" : "") + " — " +
             fmtMinutes(m.minutes) + " · " + m.checks + " check" +
             (m.checks === 1 ? "" : "s") + "</li>";
         });
-        html += "</ol><button type='button' data-leave='" + escHtml(g.id) +
-          "' style='margin-top:8px;background:none;border:0;color:var(--dim,#66738c);" +
-          "font-weight:700;cursor:pointer;padding:4px 0'>Sair deste grupo</button></div>";
-      });
-      html += "<div style='display:flex;gap:8px;flex-wrap:wrap'>" +
-        "<input id='rank-new-name' placeholder='Nome do grupo novo' maxlength='60' " +
-        "style='flex:1;min-width:160px;min-height:2.75rem;padding:8px 12px;border-radius:10px;" +
-        "border:1px solid var(--border,#dde3ee);background:transparent;color:inherit'>" +
-        "<button type='button' id='rank-create' style='min-height:2.75rem;padding:8px 14px;" +
-        "border-radius:999px;font-weight:800;background:var(--accent,#1b2a4a);" +
-        "color:var(--on-accent,#fff);border:0'>Criar grupo</button></div>" +
-        "<div style='display:flex;gap:8px;flex-wrap:wrap'>" +
-        "<input id='rank-join-code' placeholder='Código do grupo (ex.: ABC234)' maxlength='12' " +
-        "style='flex:1;min-width:160px;min-height:2.75rem;padding:8px 12px;border-radius:10px;" +
-        "border:1px solid var(--border,#dde3ee);background:transparent;color:inherit;text-transform:uppercase'>" +
-        "<button type='button' id='rank-join' style='min-height:2.75rem;padding:8px 14px;" +
-        "border-radius:999px;font-weight:800;background:none;color:inherit;" +
-        "border:1px solid var(--border,#dde3ee)'>Entrar no grupo</button></div>" +
-        "<p id='rank-msg' style='margin:0;font-weight:700;color:var(--danger,#dc2626)'></p>";
+        html += "</ol>";
+      }
       drawRanking(html);
-      wireRanking();
     }).catch(function () {
       drawRanking("<p style='margin:0'>Não consegui carregar o ranking agora. " +
         "Confira a conexão e abra a aba Ranking de novo.</p>");
-    });
-  }
-
-  function wireRanking() {
-    function msg(text) {
-      var el = document.getElementById("rank-msg");
-      if (el) el.textContent = text;
-    }
-    function post(path, body) {
-      return fetch(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      }).then(function (r) {
-        return r.json().then(function (data) {
-          if (!r.ok) throw new Error(data.error || "Não deu certo. Tente de novo.");
-          return data;
-        });
-      });
-    }
-    var create = document.getElementById("rank-create");
-    if (create) create.addEventListener("click", function () {
-      var name = document.getElementById("rank-new-name").value.trim();
-      if (!name) { msg("Dê um nome ao grupo primeiro."); return; }
-      post("/api/ranking/groups", { name: name }).then(loadRanking)
-        .catch(function (e) { msg(e.message); });
-    });
-    var join = document.getElementById("rank-join");
-    if (join) join.addEventListener("click", function () {
-      var code = document.getElementById("rank-join-code").value.trim();
-      if (!code) { msg("Digite o código do grupo."); return; }
-      post("/api/ranking/join", { code: code }).then(loadRanking)
-        .catch(function (e) { msg(e.message); });
-    });
-    rankPanel.querySelectorAll("[data-leave]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        post("/api/ranking/leave", { group_id: b.getAttribute("data-leave") })
-          .then(loadRanking).catch(function (e) { msg(e.message); });
-      });
     });
   }
 
