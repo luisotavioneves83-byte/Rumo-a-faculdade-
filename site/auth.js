@@ -14,7 +14,7 @@
   var FIELDS = [
     "course", "avg", "essayTarget", "lang", "checks", "timers",
     "topicEdits", "studyMode", "pomodoroPreset", "errors",
-    "checklist", "checklistCustom", "quiz", "essay", "mocks"
+    "checklist", "checklistCustom", "quiz", "essay", "mocks", "pron"
   ];
 
   function snapshot() {
@@ -220,8 +220,9 @@
       if (!rankPanel) return;
       var html = "<h2 style='margin:0;font-size:17px'>🏆 Ranking geral da semana</h2>" +
         "<p style='margin:0;color:var(--dim,#66738c)'>Todo mundo que estuda aqui aparece. " +
-        "Vale os minutos de cronômetro e os checks de segunda a domingo. " +
-        "Os outros veem só seu nome, minutos e checks.</p>";
+        "Vale os minutos de cronômetro e os checks de segunda a domingo, " +
+        "e o XP de Linguagens entra como desempate. " +
+        "Os outros veem só seu nome, minutos, checks e XP de linguagens.</p>";
       var list = res.ranking || [];
       if (!list.length) {
         html += "<p style='margin:0'>Ainda não tem ninguém no ranking. " +
@@ -233,7 +234,8 @@
           html += "<li" + (m.me ? " style='font-weight:800'" : "") + ">" + medal +
             escHtml(m.name) + (m.me ? " (você)" : "") + " — " +
             fmtMinutes(m.minutes) + " · " + m.checks + " check" +
-            (m.checks === 1 ? "" : "s") + "</li>";
+            (m.checks === 1 ? "" : "s") +
+            (m.langXp ? " · 🗣️ " + m.langXp + " XP" : "") + "</li>";
         });
         html += "</ol>";
       }

@@ -210,9 +210,10 @@ async function handleApi(request, env, url) {
         name: displayName(m),
         minutes: score.minutes,
         checks: score.checks,
+        langXp: score.langXp,
         me: m.id === user.id,
       };
-    }).sort((a, b) => b.minutes - a.minutes || b.checks - a.checks);
+    }).sort((a, b) => b.minutes - a.minutes || b.checks - a.checks || b.langXp - a.langXp);
     return json({ ranking, week: currentWeek() });
   }
 
@@ -303,7 +304,7 @@ function currentWeek() {
 function weeklyScore(dataText) {
   let data = null;
   try { data = dataText ? JSON.parse(dataText) : null; } catch { data = null; }
-  if (!data) return { minutes: 0, checks: 0 };
+  if (!data) return { minutes: 0, checks: 0, langXp: 0 };
   const week = currentWeek();
   const inWeek = (key) => {
     const date = String(key).slice(0, 10);
@@ -319,7 +320,8 @@ function weeklyScore(dataText) {
   for (const [key, done] of Object.entries(data.checks || {})) {
     if (done && inWeek(key)) checks++;
   }
-  return { minutes: Math.floor(seconds / 60), checks };
+  const langXp = Math.max(0, Math.floor(Number(data.pron && data.pron.xp) || 0));
+  return { minutes: Math.floor(seconds / 60), checks, langXp };
 }
 
 // ---------- sessões ----------

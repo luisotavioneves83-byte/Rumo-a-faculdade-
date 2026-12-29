@@ -211,6 +211,19 @@ label.rotulo{display:block;font-size:12px;font-weight:800;margin:12px 0 4px}
 h2.titulo-secao{font-size:18px;font-weight:800}
 h3.titulo-sub{font-size:16px;font-weight:800}
 .mt{margin-top:16px}.mt2{margin-top:24px}
+
+.trilha{display:grid;justify-items:center;gap:6px;margin-top:14px;position:relative}
+.trilha-item{display:grid;justify-items:center;gap:2px;transition:transform .2s}
+.trilha-bola{width:64px;height:64px;border-radius:50%;border:0;font-size:26px;background:#e5e7eb;box-shadow:0 4px 0 rgba(0,0,0,.18);cursor:pointer}
+.trilha-bola.feita{background:#58cc02}
+.trilha-bola.proxima{background:#ffc800;animation:trilha-pulso 1.4s ease-in-out infinite}
+.trilha-bola.sel{outline:3px solid #1cb0f6;outline-offset:2px}
+.trilha-nome{font-size:12px;font-weight:700;text-align:center;max-width:190px;color:var(--dim,#66738c)}
+@keyframes trilha-pulso{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+.confete{position:relative;height:0;overflow:visible;pointer-events:none;z-index:5}
+.confete span{position:absolute;top:-6px;width:9px;height:14px;border-radius:2px;opacity:0;animation:confete-cai 2.4s ease-in forwards}
+@keyframes confete-cai{0%{opacity:1;transform:translateY(0) rotate(0)}100%{opacity:0;transform:translateY(320px) rotate(560deg)}}
+@media(prefers-reduced-motion:reduce){.trilha-bola.proxima,.confete span{animation:none}}
 </style>
 </head>
 <body>
@@ -1510,96 +1523,343 @@ function speak(text, lang, slow){
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }catch(e){}
 }
-/* ===== Treino de pronúncia tipo Duolingo ===== */
-function pronState(){ if(!S.pron) S.pron={xp:0,done:{}}; return S.pron; }
+/* ===== Linguagens: treino tipo Duolingo (só nesta aba) ===== */
+function pronState(){
+  if(!S.pron) S.pron={xp:0,done:{}};
+  var p=S.pron;
+  p.xp=p.xp||0; p.done=p.done||{}; p.words=p.words||{}; p.days=p.days||{};
+  p.xpDay=p.xpDay||{}; p.dayStats=p.dayStats||{}; p.missionsDone=p.missionsDone||{};
+  p.ach=p.ach||{}; p.spoken=p.spoken||0; p.lessons=p.lessons||0; p.perfect=p.perfect||0;
+  return p;
+}
 function shuffle(a){ a=a.slice(); for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;} return a; }
-function startDuo(lang,temaIdx){
-  var tema=PRON[lang].temas[temaIdx];
-  var items=shuffle(tema.palavras).slice(0,10);
-  S.duo={lang:lang,tema:temaIdx,queue:items,total:items.length,hits:0,misses:0,current:null,options:null,answered:null,type:null};
+function dayKey(d){ d=d||new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function addDaysKey(key,n){ var p=key.split("-"); var d=new Date(+p[0],+p[1]-1,+p[2]+n); return dayKey(d); }
+function pronDayStats(){ var p=pronState(),k=dayKey(); if(!p.dayStats[k]) p.dayStats[k]={lessons:0,xp:0,spoken:0,reviews:0,perfect:0,hits:0}; return p.dayStats[k]; }
+function pronStreak(){
+  var p=pronState(), today=dayKey(), k=today, streak=0;
+  if(!p.days[k]) k=addDaysKey(k,-1);
+  for(var i=0;i<370;i++){
+    var parts=k.split("-"), dow=new Date(+parts[0],+parts[1]-1,+parts[2]).getDay();
+    if(p.days[k]) streak++;
+    else if(dow!==0 && dow!==6) break; /* fim de semana coberto: não quebra */
+    k=addDaysKey(k,-1);
+  }
+  return streak;
+}
+function pronSound(kind){
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    var ctx=pronSound.ctx||(pronSound.ctx=new AC());
+    if(ctx.state==="suspended") ctx.resume();
+    var notes=kind==="hit"?[660,880]:kind==="miss"?[220,165]:[523,659,784,1046];
+    notes.forEach(function(f,i){
+      var o=ctx.createOscillator(),g=ctx.createGain();
+      o.type="sine"; o.frequency.value=f;
+      g.gain.setValueAtTime(0.0001,ctx.currentTime+i*0.11);
+      g.gain.exponentialRampToValueAtTime(0.18,ctx.currentTime+i*0.11+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+i*0.11+0.16);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(ctx.currentTime+i*0.11); o.stop(ctx.currentTime+i*0.11+0.18);
+    });
+  }catch(e){}
+}
+var PRON_MISSIONS=[
+  {id:"licao",icon:"🦉",label:"Complete 1 lição",goal:1,stat:"lessons",xp:20},
+  {id:"xp50",icon:"⭐",label:"Ganhe 50 XP hoje",goal:50,stat:"xp",xp:20},
+  {id:"falar",icon:"🎤",label:"Fale 3 palavras no microfone",goal:3,stat:"spoken",xp:20},
+  {id:"revisao",icon:"🔁",label:"Faça 1 revisão espaçada",goal:1,stat:"reviews",xp:20},
+  {id:"acertos",icon:"🎯",label:"Acerte 15 exercícios",goal:15,stat:"hits",xp:20},
+  {id:"perfeita",icon:"💎",label:"Termine 1 lição perfeita",goal:1,stat:"perfect",xp:30}
+];
+function pronMissionsToday(){
+  var k=dayKey(), seed=0;
+  for(var i=0;i<k.length;i++) seed+=k.charCodeAt(i)*(i+3);
+  var pool=PRON_MISSIONS.slice(), out=[];
+  while(out.length<3 && pool.length){ out.push(pool.splice(seed%pool.length,1)[0]); seed=Math.floor(seed/3)+7; }
+  return out;
+}
+function pronAddXp(n){
+  var p=pronState(); p.xp+=n;
+  p.xpDay[dayKey()]=(p.xpDay[dayKey()]||0)+n;
+  pronDayStats().xp+=n;
+}
+function pronCheckMissions(){
+  var p=pronState(),k=dayKey(),st=pronDayStats(),done=p.missionsDone[k]||(p.missionsDone[k]=[]),won=[];
+  pronMissionsToday().forEach(function(m){
+    if(done.indexOf(m.id)===-1 && (st[m.stat]||0)>=m.goal){
+      done.push(m.id); pronAddXp(m.xp); won.push(m);
+    }
+  });
+  return won;
+}
+var PRON_ACH=[
+  {id:"primeira",icon:"🌱",label:"Primeira lição",test:function(p){return p.lessons>=1;}},
+  {id:"perfeita",icon:"💎",label:"Lição perfeita",test:function(p){return p.perfect>=1;}},
+  {id:"falante",icon:"🎤",label:"50 palavras faladas",test:function(p){return p.spoken>=50;}},
+  {id:"ofensiva7",icon:"🔥",label:"7 dias de ofensiva",test:function(){return pronStreak()>=7;}},
+  {id:"ingles",icon:"🇺🇸",label:"Todas as aulas de Inglês",test:function(p){return PRON.en.temas.every(function(t,i){return p.done["en|"+i];});}},
+  {id:"espanhol",icon:"🇪🇸",label:"Todas as aulas de Espanhol",test:function(p){return PRON.es.temas.every(function(t,i){return p.done["es|"+i];});}},
+  {id:"xp500",icon:"⭐",label:"500 XP de linguagens",test:function(p){return p.xp>=500;}},
+  {id:"revisor",icon:"🔁",label:"Primeira revisão",test:function(p){return Object.keys(p.dayStats).some(function(k){return p.dayStats[k].reviews>0;});}}
+];
+function pronCheckAch(){
+  var p=pronState(),won=[];
+  PRON_ACH.forEach(function(a){ if(!p.ach[a.id] && a.test(p)){ p.ach[a.id]=dayKey(); won.push(a); } });
+  return won;
+}
+function pronWordKey(lang,item){ return lang+"|"+item.w.toLowerCase(); }
+function pronRecord(lang,item,right){
+  var p=pronState(),k=pronWordKey(lang,item);
+  if(!p.words[k]) p.words[k]={hits:0,miss:0,last:""};
+  if(right) p.words[k].hits++; else p.words[k].miss++;
+  p.words[k].last=dayKey();
+}
+function speechSupported(){ return !!(window.SpeechRecognition||window.webkitSpeechRecognition); }
+function normSpeech(s){
+  return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+}
+function speechSimilar(heard,target){
+  var a=normSpeech(heard),b=normSpeech(target);
+  if(!a||!b) return false;
+  if(a===b||a.indexOf(b)!==-1||b.indexOf(a)!==-1) return true;
+  var aw=a.split(" "),bw=b.split(" "),hit=0;
+  bw.forEach(function(w){ if(aw.indexOf(w)!==-1) hit++; });
+  if(hit/bw.length>=0.7) return true;
+  /* distância de edição simples para palavra única */
+  var m=a.length,n=b.length,dp=[];
+  for(var i=0;i<=m;i++){dp[i]=[i];}
+  for(var j=0;j<=n;j++){dp[0][j]=j;}
+  for(i=1;i<=m;i++)for(j=1;j<=n;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return 1-dp[m][n]/Math.max(m,n)>=0.7;
+}
+function startDuo(lang,temaIdx,reviewItems){
+  var items;
+  if(reviewItems && reviewItems.length){
+    items=reviewItems.map(function(it){return {item:it,lang:lang,tema:it._tema};});
+  }else{
+    items=shuffle(PRON[lang].temas[temaIdx].palavras).slice(0,10).map(function(it){return {item:it,lang:lang,tema:temaIdx};});
+  }
+  S.duo={lang:lang,tema:temaIdx,review:!!reviewItems,queue:items,total:items.length,hits:0,misses:0,current:null,options:null,answered:null,type:null,heard:null,listening:false,built:[],pair:null,msg:null,wonMissions:[],wonAch:[]};
   nextDuo();
+}
+function startReview(lang){
+  var p=pronState(),all=[];
+  PRON[lang].temas.forEach(function(t,ti){ t.palavras.forEach(function(it){ var c=Object.assign({},it); c._tema=ti; all.push(c); }); });
+  all.sort(function(a,b){
+    var sa=p.words[pronWordKey(lang,a)]||{hits:0,miss:0,last:""};
+    var sb=p.words[pronWordKey(lang,b)]||{hits:0,miss:0,last:""};
+    var scoreA=sa.miss*3-sa.hits+(sa.last?0:2), scoreB=sb.miss*3-sb.hits+(sb.last?0:2);
+    if(scoreB!==scoreA) return scoreB-scoreA;
+    return String(sa.last).localeCompare(String(sb.last));
+  });
+  startDuo(lang,-1,all.slice(0,10));
+}
+function duoPool(d){
+  var temaIdx=d.current.tema;
+  return PRON[d.lang].temas[temaIdx].palavras.filter(function(p){return p.w!==d.current.item.w;});
 }
 function nextDuo(){
   var d=S.duo; if(!d) return;
   if(!d.queue.length){ d.current=null; return; }
-  d.current=d.queue.shift(); d.answered=null;
-  d.type=["ouvir-traduzir","ouvir-palavra","traduzir-palavra"][Math.floor(Math.random()*3)];
-  var pool=PRON[d.lang].temas[d.tema].palavras.filter(function(p){return p.w!==d.current.w;});
-  d.options=shuffle([d.current].concat(shuffle(pool).slice(0,3)));
+  d.current=d.queue.shift(); d.answered=null; d.heard=null; d.listening=false; d.built=[]; d.pair=null; d.msg=null;
+  var types=["ouvir-traduzir","ouvir-palavra","traduzir-palavra","pares","completar","montar"];
+  if(speechSupported()) types.push("falar","falar");
+  d.type=types[Math.floor(Math.random()*types.length)];
+  var item=d.current.item;
+  if(d.type==="completar" && item.ex.toLowerCase().indexOf(item.w.toLowerCase())===-1) d.type="traduzir-palavra";
+  if(d.type==="montar" && item.ex.split(/\s+/).length>8) d.type="ouvir-palavra";
+  var pool=duoPool(d);
+  d.options=shuffle([item].concat(shuffle(pool).slice(0,3)));
+  if(d.type==="pares"){
+    var four=shuffle([item].concat(shuffle(pool).slice(0,3)));
+    d.pair={items:four,left:shuffle(four),right:shuffle(four),sel:null,matched:{},errors:0,wrong:null};
+  }
+  if(d.type==="montar"){
+    d.tokens=shuffle(item.ex.replace(/[.!?¡¿,;]/g,"").split(/\s+/).map(function(w,i){return {w:w,i:i};}));
+  }
+}
+function duoAnswer(right,xp){
+  var d=S.duo; if(!d||d.answered!==null) return;
+  d.answered=right?0:-1;
+  pronRecord(d.lang,d.current.item,right);
+  if(right){
+    d.hits++; pronAddXp(xp||10); pronDayStats().hits++;
+    var msgs=["✅ Muito bem!","✅ Isso aí!","✅ Perfeito!","✅ Mandou bem!","✅ Excelente!"];
+    d.msg=msgs[Math.floor(Math.random()*msgs.length)]+" +"+(xp||10)+" XP";
+    pronSound("hit");
+  }else{
+    d.misses++; d.queue.push(d.current); d.total++;
+    d.msg="❌ Quase! O certo é: "+d.current.item.w+" = "+d.current.item.t+" · ele volta no fim da lição";
+    pronSound("miss");
+  }
+  d.wonMissions=d.wonMissions.concat(pronCheckMissions());
+}
+function duoFinish(){
+  var d=S.duo,p=pronState();
+  if(!d.review && d.tema>=0) p.done[d.lang+"|"+d.tema]=true;
+  p.lessons++; p.days[dayKey()]=(p.days[dayKey()]||0)+1;
+  var st=pronDayStats(); st.lessons++;
+  if(d.review) st.reviews++;
+  if(d.misses===0){ p.perfect++; st.perfect++; }
+  d.wonMissions=d.wonMissions.concat(pronCheckMissions());
+  d.wonAch=pronCheckAch();
+  pronSound("complete");
+}
+function confettiHtml(){
+  var colors=["#58cc02","#ffc800","#1cb0f6","#ff4b4b","#ce82ff"],html="<div class='confete' aria-hidden='true'>";
+  for(var i=0;i<36;i++){
+    html+="<span style='left:"+(i*2.7%100)+"%;background:"+colors[i%5]+";animation-delay:"+(i%12*0.09)+"s;transform:rotate("+(i*37%360)+"deg)'></span>";
+  }
+  return html+"</div>";
+}
+function duoFeedbackHtml(d){
+  if(d.answered===null) return "";
+  var right=d.answered===0;
+  var html="<div class='card' style='margin-top:16px;padding:16px;background:"+(right?"#d7ffb8":"#ffdfe0")+"'>" +
+    "<b>"+esc(d.msg||"")+"</b>";
+  if(d.heard) html+="<p style='margin-top:6px'>🎤 Você falou: <b>"+esc(d.heard)+"</b></p>";
+  html+="<p style='margin-top:6px'>"+esc(d.current.item.ex)+" <button type='button' class='link-btn' data-action='duo-ex'>🔊 frase</button></p>" +
+    "<p class='sub-dim' style='font-size:13px'>"+esc(d.current.item.ext)+"</p>" +
+    "<button type='button' class='btn btn-accent' style='margin-top:12px;width:100%' data-action='duo-next'>Continuar</button></div>";
+  return html;
 }
 function duoHtml(){
   var d=S.duo, st=pronState();
   if(!d.current){
     var pct=Math.round(100*d.hits/Math.max(1,d.hits+d.misses));
-    return "<div class='card' style='padding:22px;text-align:center;margin-top:14px'>" +
-      "<div style='font-size:44px'>🎉</div><h3 class='titulo-sub'>Lição completa!</h3>" +
-      "<p class='sub-dim' style='margin-top:6px'>Você acertou "+d.hits+" de "+(d.hits+d.misses)+" ("+pct+"%) · +"+(d.hits*10)+" XP</p>" +
-      "<p style='font-weight:800;margin-top:8px'>⭐ "+st.xp+" XP no total · Nível "+(Math.floor(st.xp/100)+1)+"</p>" +
-      "<div style='display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap'>" +
+    var streak=pronStreak();
+    var html=confettiHtml()+"<div class='card' style='padding:22px;text-align:center;margin-top:14px;position:relative'>" +
+      "<div style='font-size:44px'>🎉</div><h3 class='titulo-sub'>"+(d.misses===0?"Lição perfeita! 💎":"Lição completa!")+"</h3>" +
+      "<p class='sub-dim' style='margin-top:6px'>Você acertou "+d.hits+" de "+(d.hits+d.misses)+" ("+pct+"%)</p>" +
+      "<p style='font-weight:800;margin-top:8px'>⭐ "+st.xp+" XP · Nível "+(Math.floor(st.xp/100)+1)+" · 🔥 "+streak+" dia"+(streak===1?"":"s")+" de ofensiva</p>";
+    if([3,7,14,30,60,100].indexOf(streak)!==-1)
+      html+="<p style='font-weight:900;margin-top:8px'>🏅 Marco de ofensiva: "+streak+" dias! Continue assim.</p>";
+    d.wonMissions.forEach(function(m){ html+="<p style='margin-top:6px'>"+m.icon+" Missão cumprida: <b>"+esc(m.label)+"</b> +"+m.xp+" XP</p>"; });
+    d.wonAch.forEach(function(a){ html+="<p style='margin-top:6px'>"+a.icon+" Conquista nova: <b>"+esc(a.label)+"</b></p>"; });
+    html+="<div style='display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap'>" +
       "<button type='button' class='btn btn-accent' data-action='duo-again'>Treinar de novo</button>" +
       "<button type='button' class='btn btn-outline' data-action='duo-close'>Voltar</button></div></div>";
+    return html;
   }
-  var done=d.total-d.queue.length-1;
-  var prompt, sub;
-  if(d.type==="ouvir-traduzir"){ prompt="🔊 Ouça e escolha a tradução"; sub="Toque no alto-falante quantas vezes quiser"; }
-  else if(d.type==="ouvir-palavra"){ prompt="🔊 Ouça e escolha o que você ouviu"; sub="Preste atenção nos sons"; }
-  else { prompt="Como se fala isto?"; sub=d.current.t; }
+  var done=d.total-d.queue.length-1, item=d.current.item;
+  var prompt,sub;
+  if(d.type==="ouvir-traduzir"){prompt="🔊 Ouça e escolha a tradução";sub="Toque no alto-falante quantas vezes quiser";}
+  else if(d.type==="ouvir-palavra"){prompt="🔊 Ouça e escolha o que você ouviu";sub="Preste atenção nos sons";}
+  else if(d.type==="traduzir-palavra"){prompt="Como se fala isto?";sub=item.t;}
+  else if(d.type==="falar"){prompt="🎤 Fale em voz alta";sub="Toque no microfone e fale: "+item.w+" ("+item.t+")";}
+  else if(d.type==="pares"){prompt="🧩 Ligue os pares";sub="Toque numa palavra e depois na tradução dela";}
+  else if(d.type==="completar"){prompt="✏️ Complete a frase";sub=item.ex.replace(new RegExp(item.w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"i"),"_____")+" · "+item.ext;}
+  else {prompt="🧱 Monte a frase";sub="Tradução: "+item.ext;}
   var html="<div style='margin-top:14px'>" +
     "<div style='display:flex;justify-content:space-between;align-items:center'>" +
     "<button type='button' class='link-btn' data-action='duo-close'>✕ Sair</button>" +
-    "<span style='font-weight:800'>⭐ "+st.xp+" XP</span></div>" +
+    "<span style='font-weight:800'>⭐ "+st.xp+" XP · 🔥 "+pronStreak()+"</span></div>" +
     "<div style='height:12px;border-radius:99px;background:var(--track,#e5e7eb);margin-top:10px;overflow:hidden'>" +
     "<div style='height:100%;width:"+Math.round(100*done/d.total)+"%;background:#58cc02;border-radius:99px;transition:width .3s'></div></div>" +
     "<h3 class='titulo-sub' style='margin-top:18px'>"+prompt+"</h3>" +
     "<p class='sub-dim' style='margin-top:4px'>"+esc(sub)+"</p>";
-  if(d.type!=="traduzir-palavra")
+  if(d.type==="ouvir-traduzir"||d.type==="ouvir-palavra"||d.type==="falar")
     html+="<div style='display:flex;gap:8px;margin-top:14px'>" +
       "<button type='button' class='btn btn-accent' style='font-size:20px;padding:14px 22px' data-action='duo-say'>🔊</button>" +
       "<button type='button' class='btn btn-outline' style='font-size:20px;padding:14px 18px' data-action='duo-slow'>🐢</button></div>";
-  html+="<div style='display:grid;gap:10px;margin-top:16px'>";
-  d.options.forEach(function(o,i){
-    var label=d.type==="ouvir-traduzir"?o.t:o.w;
-    var style="text-align:left;padding:16px;font-size:16px;font-weight:700";
-    if(d.answered!==null){
-      if(o.w===d.current.w) style+=";background:#d7ffb8;border-color:#58cc02;color:#1a3c00";
-      else if(i===d.answered) style+=";background:#ffdfe0;border-color:#ff4b4b;color:#5c0000";
+  if(d.type==="falar"){
+    if(d.answered===null){
+      html+="<div style='display:grid;gap:10px;margin-top:16px'>" +
+        "<button type='button' class='btn btn-accent' style='padding:18px;font-size:18px;background:#1cb0f6' data-action='duo-mic'>"+(d.listening?"🎤 Ouvindo… fale agora":"🎤 Falar")+"</button>" +
+        "<button type='button' class='btn btn-outline' style='padding:14px' data-action='duo-skip'>Pular este</button></div>";
+      if(d.heard) html+="<p class='sub-dim' style='margin-top:10px'>Ouvi: "+esc(d.heard)+"</p>";
     }
-    html+="<button type='button' class='btn btn-outline' style='"+style+"' data-action='duo-pick' data-i='"+i+"'>"+esc(label)+"</button>";
-  });
-  html+="</div>";
-  if(d.answered!==null){
-    var right=d.options[d.answered].w===d.current.w;
-    html+="<div class='card' style='margin-top:16px;padding:16px;background:"+(right?"#d7ffb8":"#ffdfe0")+"'>" +
-      "<b>"+(right?"✅ Muito bem! +10 XP":"❌ Quase! O certo é: "+esc(d.current.w)+" = "+esc(d.current.t))+"</b>" +
-      "<p style='margin-top:6px'>"+esc(d.current.ex)+" <button type='button' class='link-btn' data-action='duo-ex'>🔊 frase</button></p>" +
-      "<p class='sub-dim' style='font-size:13px'>"+esc(d.current.ext)+"</p>" +
-      "<button type='button' class='btn btn-accent' style='margin-top:12px;width:100%' data-action='duo-next'>Continuar</button></div>";
+  }else if(d.type==="pares"){
+    var pr=d.pair;
+    html+="<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px'><div style='display:grid;gap:10px'>";
+    pr.left.forEach(function(o){
+      var matched=pr.matched[o.w],sel=pr.sel===o.w;
+      html+="<button type='button' class='btn btn-outline' "+(matched?"disabled":"")+" style='padding:14px;font-weight:700;"+(matched?"background:#d7ffb8;opacity:.65":sel?"border-color:#1cb0f6;background:#ddf4ff":"")+"' data-action='duo-pair-left' data-w='"+esc(o.w)+"'>"+esc(o.w)+"</button>";
+    });
+    html+="</div><div style='display:grid;gap:10px'>";
+    pr.right.forEach(function(o){
+      var matched=pr.matched[o.w];
+      html+="<button type='button' class='btn btn-outline' "+(matched?"disabled":"")+" style='padding:14px;font-weight:700;"+(matched?"background:#d7ffb8;opacity:.65":pr.wrong===o.w?"background:#ffdfe0;border-color:#ff4b4b":"")+"' data-action='duo-pair-right' data-w='"+esc(o.w)+"'>"+esc(o.t)+"</button>";
+    });
+    html+="</div></div>";
+  }else if(d.type==="montar"){
+    html+="<div class='card' style='margin-top:16px;padding:14px;min-height:58px'><b>"+esc(d.built.map(function(t){return t.w;}).join(" ")||"Toque nas palavras na ordem certa…")+"</b></div>" +
+      "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px'>";
+    d.tokens.forEach(function(t){
+      var used=d.built.indexOf(t)!==-1;
+      html+="<button type='button' class='btn btn-outline' "+(used||d.answered!==null?"disabled":"")+" style='padding:12px 14px;font-weight:700;"+(used?"opacity:.35":"")+"' data-action='duo-token' data-i='"+t.i+"'>"+esc(t.w)+"</button>";
+    });
+    html+="</div>";
+    if(d.answered===null)
+      html+="<div style='display:flex;gap:8px;margin-top:14px'>" +
+        "<button type='button' class='btn btn-outline' style='flex:1;padding:14px' data-action='duo-undo'>↩ Desfazer</button>" +
+        "<button type='button' class='btn btn-accent' style='flex:2;padding:14px;background:#58cc02' data-action='duo-check-build'>Conferir</button></div>";
+  }else{
+    html+="<div style='display:grid;gap:10px;margin-top:16px'>";
+    d.options.forEach(function(o,i){
+      var label=(d.type==="ouvir-traduzir")?o.t:o.w;
+      var style="text-align:left;padding:16px;font-size:16px;font-weight:700";
+      if(d.answered!==null){
+        if(o.w===item.w) style+=";background:#d7ffb8;border-color:#58cc02;color:#1a3c00";
+        else if(i===d.answered) style+=";background:#ffdfe0;border-color:#ff4b4b;color:#5c0000";
+      }
+      html+="<button type='button' class='btn btn-outline' style='"+style+"' data-action='duo-pick' data-i='"+i+"'>"+esc(label)+"</button>";
+    });
+    html+="</div>";
   }
+  return html+duoFeedbackHtml(d)+"</div>";
+}
+function pronTrailHtml(lang,temaIdx,pst){
+  var temas=PRON[lang].temas;
+  var nextIdx=temas.findIndex(function(t,i){return !pst.done[lang+"|"+i];});
+  var html="<h3 class='titulo-sub' style='margin-top:20px'>🗺️ Trilha de aulas</h3><div class='trilha'>";
+  temas.forEach(function(t,i){
+    var done=!!pst.done[lang+"|"+i], isNext=i===nextIdx, sel=i===temaIdx;
+    var offset=[0,44,64,44,0,-44,-64,-44][i%8];
+    html+="<div class='trilha-item' style='transform:translateX("+offset+"px)'>" +
+      "<button type='button' class='trilha-bola"+(done?" feita":"")+(isNext?" proxima":"")+(sel?" sel":"")+"' data-action='pron-tema' data-tema='"+i+"' aria-label='"+esc(t.tema)+(done?" (feita)":isNext?" (próxima)":"")+"'>"+(done?"✅":isNext?"⭐":"📘")+"</button>" +
+      "<span class='trilha-nome'>"+esc(t.tema)+"</span></div>";
+  });
   return html+"</div>";
 }
-
 function renderPronuncia(){
   var lang = S.pronLang || (S.lang === "Espanhol" ? "es" : "en");
   var data = PRON[lang];
-  var temaIdx = S.pronTema || 0;
+  var temaIdx = Math.min(S.pronTema || 0, data.temas.length-1);
   var tema = data.temas[temaIdx] || data.temas[0];
   if (S.duo){
-    $("view-pronuncia").innerHTML = "<section aria-label='Treino de pronúncia' style='padding-top:8px'>" +
+    $("view-pronuncia").innerHTML = "<section aria-label='Treino de linguagens' style='padding-top:8px'>" +
       "<h2 class='titulo-secao'>🦉 Treino de linguagens</h2>" + duoHtml() + "</section>";
     return;
   }
-  var pst = pronState();
-  var html = "<section aria-label='Pronúncia' style='padding-top:8px'>" +
+  var pst = pronState(), streak=pronStreak(), todayXp=pst.xpDay[dayKey()]||0;
+  var nextIdx=data.temas.findIndex(function(t,i){return !pst.done[lang+"|"+i];});
+  var html = "<section aria-label='Linguagens' style='padding-top:8px'>" +
     "<h2 class='titulo-secao'>🗣️ Linguagens</h2>" +
-    "<p style='font-weight:800;margin-top:6px'>⭐ " + pst.xp + " XP · Nível " + (Math.floor(pst.xp/100)+1) + "</p>" +
-    "<p class='sub-dim' style='margin-top:4px'>As palavras e frases são das nossas aulas: escolha a aula, toque no 🔊 para ouvir, repita em voz alta e depois ouça a frase. O botão 🐢 fala devagar.</p>" +
-    "<div class='filtros' role='group' aria-label='Língua' style='margin-top:12px'>" +
+    "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px'>" +
+    "<span class='chip'>⭐ "+pst.xp+" XP · Nível "+(Math.floor(pst.xp/100)+1)+"</span>" +
+    "<span class='chip'>🔥 "+streak+" dia"+(streak===1?"":"s")+" de ofensiva</span>" +
+    "<span class='chip'>🎤 "+pst.spoken+" faladas</span></div>" +
+    "<div class='card' style='margin-top:12px;padding:14px'><b>🎯 Meta de hoje: "+Math.min(todayXp,30)+"/30 XP</b>" +
+    "<div style='height:12px;border-radius:99px;background:var(--track,#e5e7eb);margin-top:8px;overflow:hidden'><div style='height:100%;width:"+Math.min(100,Math.round(todayXp/30*100))+"%;background:#ffc800'></div></div>" +
+    (todayXp>=30?"<p class='sub-dim' style='margin-top:6px'>Meta batida hoje. 🎉</p>":"")+"</div>" +
+    "<div class='card' style='margin-top:10px;padding:14px'><b>📋 Missões de hoje</b>";
+  var st=pronDayStats(), doneM=pst.missionsDone[dayKey()]||[];
+  pronMissionsToday().forEach(function(m){
+    var done=doneM.indexOf(m.id)!==-1;
+    html+="<p style='margin-top:8px'>"+(done?"✅":m.icon)+" "+esc(m.label)+" <span class='sub-dim'>("+Math.min(st[m.stat]||0,m.goal)+"/"+m.goal+" · +"+m.xp+" XP)</span></p>";
+  });
+  html+="</div>" +
+    "<div class='filtros' role='group' aria-label='Língua' style='margin-top:14px'>" +
     "<button type='button' data-action='pron-lang' data-lang='en' aria-pressed='" + (lang==="en") + "'>🇺🇸 Inglês</button>" +
     "<button type='button' data-action='pron-lang' data-lang='es' aria-pressed='" + (lang==="es") + "'>🇪🇸 Espanhol</button></div>" +
-    "<div class='filtros' role='group' aria-label='Tema' style='margin-top:8px'>" +
-    data.temas.map(function(t,i){
-      return "<button type='button' data-action='pron-tema' data-tema='" + i + "' aria-pressed='" + (i===temaIdx) + "'>" + esc(t.tema) + "</button>";
-    }).join("") + "</div>" +
+    "<div style='display:grid;gap:10px;margin-top:14px'>" +
+    (nextIdx>=0
+      ? "<button type='button' class='btn btn-accent' style='padding:16px;font-size:17px;background:#58cc02' data-action='duo-continue'>▶ Continuar: "+esc(data.temas[nextIdx].tema)+"</button>"
+      : "<button type='button' class='btn btn-accent' style='padding:16px;font-size:17px;background:#58cc02' data-action='duo-review'>🏆 Todas feitas! Fazer revisão</button>") +
+    "<button type='button' class='btn btn-outline' style='padding:14px;font-size:16px' data-action='duo-review'>🔁 Revisão espaçada (palavras mais erradas)</button></div>" +
+    pronTrailHtml(lang,temaIdx,pst) +
     "<h3 class='titulo-sub' style='margin-top:18px'>" + esc(tema.tema) + " · " + tema.palavras.length + " palavras" +
     (pst.done[lang+"|"+temaIdx] ? " · ✅ lição feita" : "") + "</h3>" +
     "<button type='button' class='btn btn-accent' style='margin-top:10px;width:100%;padding:14px;font-size:16px;background:#58cc02' data-action='duo-start'>🦉 Treinar esta aula (10 exercícios)</button>" +
@@ -1615,9 +1875,16 @@ function renderPronuncia(){
         "<p style='margin-top:10px;font-size:15px'>" + esc(p.ex) +
         " <button type='button' class='link-btn' data-action='pron-ex' data-i='" + i + "'>🔊 frase</button></p>" +
         "<p class='sub-dim' style='font-size:13px;margin-top:2px'>" + esc(p.ext) + "</p></div>";
-    }).join("") + "</section>";
+    }).join("") +
+    "<h3 class='titulo-sub' style='margin-top:22px'>🏅 Conquistas</h3>" +
+    "<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px'>" +
+    PRON_ACH.map(function(a){
+      var got=!!pst.ach[a.id];
+      return "<div class='card' style='padding:14px;text-align:center;"+(got?"":"opacity:.45")+"'><div style='font-size:30px'>"+a.icon+"</div><b style='font-size:14px'>"+esc(a.label)+"</b><span class='sub-dim' style='display:block;font-size:12px'>"+(got?"conquistada ✅":"ainda não")+"</span></div>";
+    }).join("") + "</div></section>";
   $("view-pronuncia").innerHTML = html;
 }
+
 
 function renderRanking(){
   var el = $("view-ranking");
@@ -1714,27 +1981,98 @@ document.addEventListener("click", function(ev){
   else if (action === "pron-lang"){ S.pronLang = el.getAttribute("data-lang"); S.pronTema = 0; render(); }
   else if (action === "pron-tema"){ S.pronTema = Number(el.getAttribute("data-tema")); render(); }
   else if (action === "duo-start"){ startDuo(S.pronLang || (S.lang === "Espanhol" ? "es" : "en"), S.pronTema || 0); render(); }
+  else if (action === "duo-continue"){
+    var clang=S.pronLang || (S.lang === "Espanhol" ? "es" : "en");
+    var cpst=pronState(), cnext=PRON[clang].temas.findIndex(function(t,i){return !cpst.done[clang+"|"+i];});
+    if(cnext>=0){ S.pronTema=cnext; startDuo(clang,cnext); }
+    render();
+  }
+  else if (action === "duo-review"){ startReview(S.pronLang || (S.lang === "Espanhol" ? "es" : "en")); render(); }
   else if (action === "duo-close"){ S.duo = null; render(); }
-  else if (action === "duo-again"){ startDuo(S.duo.lang, S.duo.tema); render(); }
-  else if (action === "duo-say"){ speak(S.duo.current.w, S.duo.lang, false); }
-  else if (action === "duo-slow"){ speak(S.duo.current.w, S.duo.lang, true); }
-  else if (action === "duo-ex"){ speak(S.duo.current.ex, S.duo.lang, false); }
+  else if (action === "duo-again"){
+    if(S.duo.review) startReview(S.duo.lang); else startDuo(S.duo.lang, S.duo.tema);
+    render();
+  }
+  else if (action === "duo-say"){ speak(S.duo.current.item.w, S.duo.lang, false); }
+  else if (action === "duo-slow"){ speak(S.duo.current.item.w, S.duo.lang, true); }
+  else if (action === "duo-ex"){ speak(S.duo.current.item.ex, S.duo.lang, false); }
   else if (action === "duo-pick"){
     if (S.duo.answered === null){
-      S.duo.answered = Number(el.getAttribute("data-i"));
-      if (S.duo.options[S.duo.answered].w === S.duo.current.w){ S.duo.hits++; pronState().xp += 10; }
-      else { S.duo.misses++; S.duo.queue.push(S.duo.current); S.duo.total++; }
+      var picked=Number(el.getAttribute("data-i"));
+      var right=S.duo.options[picked].w===S.duo.current.item.w;
+      duoAnswer(right,10);
+      if(!right) S.duo.answered=picked;
       render();
     }
   }
+  else if (action === "duo-pair-left"){ if(S.duo.answered===null){ S.duo.pair.sel=el.getAttribute("data-w"); S.duo.pair.wrong=null; render(); } }
+  else if (action === "duo-pair-right"){
+    var pr=S.duo.pair;
+    if(S.duo.answered===null && pr.sel){
+      var rw=el.getAttribute("data-w");
+      if(rw===pr.sel){
+        pr.matched[rw]=true; pr.sel=null; pronSound("hit");
+        if(Object.keys(pr.matched).length>=pr.items.length) duoAnswer(pr.errors===0,10);
+      }else{
+        pr.errors++; pr.wrong=rw; pronSound("miss");
+      }
+      render();
+    }
+  }
+  else if (action === "duo-token"){
+    var ti=Number(el.getAttribute("data-i"));
+    var tok=S.duo.tokens.filter(function(t){return t.i===ti;})[0];
+    if(tok && S.duo.built.indexOf(tok)===-1){ S.duo.built.push(tok); render(); }
+  }
+  else if (action === "duo-undo"){ S.duo.built.pop(); render(); }
+  else if (action === "duo-check-build"){
+    if(S.duo.answered===null){
+      var built=S.duo.built.map(function(t){return t.w;}).join(" ");
+      var target=S.duo.current.item.ex.replace(/[.!?¡¿,;]/g,"");
+      duoAnswer(normSpeech(built)===normSpeech(target),10);
+      render();
+    }
+  }
+  else if (action === "duo-skip"){
+    if(S.duo.answered===null){ duoAnswer(false,0); S.duo.msg="⏭️ Pulou — sem problema. O certo é: "+S.duo.current.item.w+" = "+S.duo.current.item.t+" · ele volta no fim da lição"; render(); }
+  }
+  else if (action === "duo-mic"){
+    var d=S.duo;
+    if(d.answered!==null || d.listening) return;
+    var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){ duoAnswer(false,0); d.msg="🎤 Seu navegador não tem microfone de reconhecimento. O certo é: "+d.current.item.w; render(); return; }
+    try{
+      var rec=new SR();
+      rec.lang=d.lang==="es"?"es-ES":"en-US";
+      rec.interimResults=false; rec.maxAlternatives=3;
+      d.listening=true; render();
+      rec.onresult=function(ev){
+        var alts=[];
+        for(var i=0;i<ev.results[0].length;i++) alts.push(ev.results[0][i].transcript);
+        d.heard=alts[0]; d.listening=false;
+        pronState().spoken++; pronDayStats().spoken++;
+        var ok=alts.some(function(a){return speechSimilar(a,d.current.item.w);});
+        duoAnswer(ok,15);
+        render();
+      };
+      rec.onerror=function(){
+        d.listening=false;
+        d.heard="não consegui ouvir — tente de novo ou pule";
+        render();
+      };
+      rec.onend=function(){ if(d.listening){ d.listening=false; render(); } };
+      rec.start();
+    }catch(e){ d.listening=false; render(); }
+  }
   else if (action === "duo-next"){
     nextDuo();
-    if (!S.duo.current) pronState().done[S.duo.lang+"|"+S.duo.tema] = true;
+    if (!S.duo.current) duoFinish();
     render();
   }
   else if (action.indexOf("pron-") === 0){
     var plang = S.pronLang || (S.lang === "Espanhol" ? "es" : "en");
-    var pitem = PRON[plang].temas[S.pronTema || 0].palavras[Number(el.getAttribute("data-i"))];
+    var ptema = Math.min(S.pronTema || 0, PRON[plang].temas.length-1);
+    var pitem = PRON[plang].temas[ptema].palavras[Number(el.getAttribute("data-i"))];
     if (pitem) speak(action === "pron-ex" ? pitem.ex : pitem.w, plang, action === "pron-slow");
   }
   else if (action === "close-toast"){ S.notice = null; renderToast(); }
