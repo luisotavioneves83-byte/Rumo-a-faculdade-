@@ -24,7 +24,21 @@ export default {
     if (url.pathname === "/") {
       return Response.redirect(url.origin + "/site/", 302);
     }
-    return env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    if (assetRes.status !== 404 || !url.pathname.endsWith(".pdf")) return assetRes;
+    // Aulas novas guardadas codificadas em texto (.pdf.b64): entrega como PDF.
+    const b64Res = await env.ASSETS.fetch(new Request(url.origin + url.pathname + ".b64"));
+    if (!b64Res.ok) return assetRes;
+    const b64 = (await b64Res.text()).trim();
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Response(bytes, {
+      headers: {
+        "Content-Type": "application/pdf",
+        "Cache-Control": "public, max-age=86400",
+      },
+    });
   },
 };
 
