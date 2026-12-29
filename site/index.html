@@ -1256,7 +1256,7 @@ function renderErros(){
         ". Toque para virar.' style='margin-top:8px'><span class='flash-inner'>" +
         "<span class='flash-face flash-frente'><span class='chip' style='background:rgba(255,255,255,.18);align-self:flex-start'>" +
         esc(current.subject) + (current.topic ? " · " + esc(current.topic) : "") + "</span>" +
-        "<span style='font-size:15px;font-weight:600;line-height:1.45;text-align:left'>" + esc(current.question || "O que você errou neste assunto — e como acertar da próxima vez?") + "</span>" +
+        "<span style='font-size:15px;font-weight:600;line-height:1.5;text-align:left;white-space:pre-line'>" + esc(current.question || "O que você errou neste assunto — e como acertar da próxima vez?").replace(/\s+([A-E]\))/g, "\n$1") + "</span>" +
         "<span style='font-size:13px;opacity:.85'>Toque para virar o cartão ↻</span></span>" +
         "<span class='flash-face flash-verso'><span style='font-size:12px;font-weight:800;color:var(--green)'>Gabarito / como acertar</span>" +
         "<span style='font-size:16px;font-weight:700;line-height:1.5'>" + esc(current.note) + "</span>" +
