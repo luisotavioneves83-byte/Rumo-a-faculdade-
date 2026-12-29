@@ -147,10 +147,6 @@
       bar.appendChild(statusEl);
       setStatus("Progresso salvo na nuvem ✓");
 
-      var rank = btn("🏆 Ranking", false);
-      rank.addEventListener("click", toggleRanking);
-      bar.appendChild(rank);
-
       var out = btn("Sair", false);
       out.style.marginLeft = "auto";
       out.addEventListener("click", function () {
@@ -160,10 +156,16 @@
           user = null;
           lastSaved = "";
           drawBar();
+          refreshRankingTab();
         });
       });
       bar.appendChild(out);
     }
+  }
+
+  function refreshRankingTab() {
+    if (typeof S !== "undefined" && S.tab === "ranking" && window.__renderRanking)
+      window.__renderRanking();
   }
 
   /* ---------- ranking entre amigos ---------- */
@@ -171,19 +173,22 @@
   var rankPanel = null;
 
   function toggleRanking() {
-    if (rankPanel) {
-      rankPanel.remove();
-      rankPanel = null;
-      return;
-    }
-    rankPanel = document.createElement("section");
+    var root = document.getElementById("ranking-root");
+    if (!root) return;
+    rankPanel = root;
     rankPanel.style.cssText =
       "padding:14px 16px;margin:0 0 12px;border:1px solid var(--border,#dde3ee);" +
       "border-radius:14px;background:var(--surface,#fff);font-size:14px;display:grid;gap:12px";
-    bar.after(rankPanel);
+    if (!user) {
+      drawRanking("<h2 style='margin:0;font-size:17px'>🏆 Ranking da semana</h2>" +
+        "<p style='margin:0'>Entre na sua conta lá em cima para criar um grupo " +
+        "e disputar o ranking com seus amigos.</p>");
+      return;
+    }
     drawRanking("Carregando ranking…");
     loadRanking();
   }
+  window.__renderRanking = toggleRanking;
 
   function drawRanking(html) {
     if (rankPanel) rankPanel.innerHTML = html;
@@ -248,7 +253,7 @@
       wireRanking();
     }).catch(function () {
       drawRanking("<p style='margin:0'>Não consegui carregar o ranking agora. " +
-        "Confira a conexão e toque em 🏆 Ranking de novo.</p>");
+        "Confira a conexão e abra a aba Ranking de novo.</p>");
     });
   }
 
@@ -366,6 +371,7 @@
         user = data.user;
         document.body.removeChild(overlay);
         drawBar();
+        refreshRankingTab();
         loadProgress();
       }).catch(function (err) {
         msg.textContent = err.message;
@@ -418,6 +424,7 @@
       .then(function (res) {
         user = res.user;
         drawBar();
+        refreshRankingTab();
         if (user) loadProgress();
       })
       .catch(function () { /* site aberto fora do Cloudflare: sem login */ });

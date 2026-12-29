@@ -94,7 +94,7 @@ header.top h1 span{margin-left:8px;white-space:nowrap;font-size:14px;font-weight
 .modo-toggle button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
 /* abas de baixo */
 nav.abas{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface);border-top:1px solid var(--border);padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
-nav.abas .inner{max-width:768px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:8px 12px}
+nav.abas .inner{max-width:768px;margin:0 auto;display:grid;grid-template-columns:repeat(6,1fr);gap:4px;padding:8px 12px}
 nav.abas button{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:14px;padding:8px 2px;font-size:13px;font-weight:800;color:var(--dim);min-height:60px}
 nav.abas button .icone{font-size:20px;line-height:1.2}
 nav.abas button[aria-selected="true"]{background:var(--accent);color:var(--on-accent)}
@@ -222,6 +222,7 @@ h3.titulo-sub{font-size:16px;font-weight:800}
   <div id="view-progresso" hidden></div>
   <div id="view-erros" hidden></div>
   <div id="view-simulado" hidden></div>
+  <div id="view-ranking" hidden></div>
 </main>
 <nav class="abas" aria-label="Seções do aplicativo"><div class="inner" id="abas"></div></nav>
 <div id="toast"></div>
@@ -1421,8 +1422,15 @@ function renderHeader(){
     "<span>✓ " + weekChecks + "/" + scheduled.length +
     "<span class='semana'> na semana</span></span>";
 }
+function renderRanking(){
+  var el = $("view-ranking");
+  if (!el.querySelector("#ranking-root"))
+    el.innerHTML = "<section aria-label='Ranking' style='padding-top:8px'><div id='ranking-root'></div></section>";
+  if (window.__renderRanking) window.__renderRanking();
+  else $("ranking-root").innerHTML = "<p class='sub-dim'>Carregando ranking…</p>";
+}
 var TABS = [["hoje","🏠","Hoje"],["semana","📅","Semana"],["progresso","📈","Progresso"],
-            ["erros","📓","Erros"],["simulado","📝","Simulado"]];
+            ["erros","📓","Erros"],["simulado","📝","Simulado"],["ranking","🏆","Ranking"]];
 function renderTabs(){
   var pending = S.errors.filter(function(e){ return !e.reviewed; }).length;
   $("abas").innerHTML = TABS.map(function(t){
@@ -1437,14 +1445,15 @@ function renderTabs(){
 }
 function render(){
   renderHeader(); renderTabs();
-  ["hoje","semana","progresso","erros","simulado"].forEach(function(t){
+  ["hoje","semana","progresso","erros","simulado","ranking"].forEach(function(t){
     $("view-"+t).hidden = S.tab !== t;
   });
   if (S.tab === "hoje") renderHoje();
   else if (S.tab === "semana") renderSemana();
   else if (S.tab === "progresso") renderProgresso();
   else if (S.tab === "erros") renderErros();
-  else renderSimulado();
+  else if (S.tab === "simulado") renderSimulado();
+  else renderRanking();
   bindDynamic();
 }
 function openTab(tab){ S.tab = tab; window.scrollTo({ top:0 }); render(); }
