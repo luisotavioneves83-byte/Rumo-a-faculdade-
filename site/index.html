@@ -169,6 +169,8 @@ details.painel .corpo{padding:0 16px 16px}
 .flash-face{display:flex;flex-direction:column;justify-content:center;gap:10px;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:var(--radius);padding:20px;min-height:190px}
 .flash-frente{background:var(--accent);color:var(--on-accent)}
 .flash-verso{position:absolute;inset:0;overflow-y:auto;transform:rotateY(180deg);background:var(--green-soft);color:var(--text);border:1px solid var(--green-track)}
+.flash-grande .flash-inner,.flash-grande .flash-face{min-height:62vh}
+.flash-grande .flash-face{padding:26px}
 @media(prefers-reduced-motion:reduce){.flash-inner{transition:none}}
 .campo{width:100%;border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:10px 14px}
 label.rotulo{display:block;font-size:12px;font-weight:800;margin:12px 0 4px}
@@ -1148,6 +1150,7 @@ function renderErros(){
     "<h2 class='titulo-secao'>📓 Caderno de erros</h2>" +
     "<p class='sub-dim' style='margin-top:4px'>Errou uma questão? Anote aqui o que errou e como acertar da próxima vez — cada erro vira um flashcard de revisão.</p>";
   /* o que você errou: matéria -> assunto dos PDFs -> flashcards */
+  if (!S.flashQueue){
   var bankSubjects = Object.keys(FLASH_BANK);
   if (!S.pickSubject || !FLASH_BANK[S.pickSubject]) S.pickSubject = bankSubjects[0];
   html += "<section class='card' style='margin-top:16px;padding:16px' aria-label='O que você errou'>" +
@@ -1182,6 +1185,7 @@ function renderErros(){
         "Confirmar: errei " + esc(S.pickTopic) + " — mandar os flashcards</button>"
       : "<p class='sub-dim' style='margin-top:12px;font-size:13px'>Toque num assunto pra confirmar.</p>") +
     "</section>";
+  }
   /* flashcards */
   html += "<section class='card' style='margin-top:16px;padding:16px" +
     (isSaturday && pending.length ? ";border:2px solid var(--amber)" : "") +
@@ -1243,9 +1247,11 @@ function renderErros(){
   } else {
     var current = S.errors.filter(function(e){ return e.id === S.flashQueue[0]; })[0];
     if (current){
-      html += "<p class='sub-dim' style='margin-top:10px;font-size:13px;font-weight:700'>Cartão " +
+      html += "<div style='display:flex;justify-content:space-between;align-items:center;margin-top:10px'>" +
+        "<p class='sub-dim' style='font-size:13px;font-weight:700;margin:0'>Cartão " +
         (S.flashHits + S.flashMisses + 1) + " · faltam " + S.flashQueue.length + " na fila</p>" +
-        "<button type='button' class='flash" + (S.flashFlipped ? " virado" : "") + "' data-action='flash-flip' " +
+        "<button type='button' class='link-btn' data-action='flash-close'>✕ Sair</button></div>" +
+        "<button type='button' class='flash flash-grande" + (S.flashFlipped ? " virado" : "") + "' data-action='flash-flip' " +
         "aria-label='" + (S.flashFlipped ? "Verso" : "Frente") + " do cartão de " + esc(current.subject) +
         ". Toque para virar.' style='margin-top:8px'><span class='flash-inner'>" +
         "<span class='flash-face flash-frente'><span class='chip' style='background:rgba(255,255,255,.18);align-self:flex-start'>" +
@@ -1264,6 +1270,7 @@ function renderErros(){
   }
   html += "</section>";
   /* anotar erro */
+  if (!S.flashQueue){
   var subjects = ["Português", S.lang, "Matemática","Biologia","História","Física","Química","Redação","Geografia","Filosofia","Sociologia","Outro"];
   html += "<form id='error-form' class='card' style='margin-top:16px;padding:16px'>" +
     "<h3 class='titulo-sub'>Anotar um erro</h3>" +
@@ -1290,6 +1297,7 @@ function renderErros(){
       "<button type='button' class='link-btn' style='color:var(--danger)' data-action='error-delete' data-id='" +
       e.id + "' aria-label='Apagar erro de " + esc(e.subject) + "'>apagar</button></div>";
   });
+  }
   html += "</section>";
   $("view-erros").innerHTML = html;
 }
