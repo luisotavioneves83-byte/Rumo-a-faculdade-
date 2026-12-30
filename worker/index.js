@@ -280,6 +280,84 @@ async function handleApi(request, env, url) {
     });
   }
 
+  // ---------- meus dados (LGPD): baixar e excluir a conta ----------
+  if (path === "/api/account/export" && method === "GET") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    const account = await env.DB.prepare(
+      `SELECT email, name, created_at,
+              (google_sub IS NOT NULL) AS has_google,
+              (password_hash IS NOT NULL) AS has_password
+       FROM users WHERE id = ?`
+    ).bind(user.id).first();
+    const progress = await env.DB.prepare(
+      "SELECT data, updated_at FROM progress WHERE user_id = ?"
+    ).bind(user.id).first();
+    let progressData = null;
+    try { progressData = progress ? JSON.parse(progress.data) : null; } catch { progressData = null; }
+    // Nunca exportar hash de senha, tokens de sessão nem segredos.
+    return json({
+      exported_at: new Date().toISOString(),
+      account: account ? {
+        email: account.email,
+        name: account.name || null,
+        created_at: account.created_at || null,
+        login_google: !!account.has_google,
+        login_senha: !!account.has_password,
+      } : null,
+      progress: progressData,
+      progress_updated_at: progress ? progress.updated_at : null,
+    });
+  }
+
+  if (path === "/api/account/delete" && method === "POST") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    if (await rateLimited(request, env, "delete-account"))
+      return json({ error: "Muitas tentativas. Aguarde alguns minutos e tente de novo." }, 429);
+    const body = await readJson(request);
+    if (String(body.confirm || "").trim().toUpperCase() !== "EXCLUIR")
+      return json({ error: "Para excluir, escreva EXCLUIR na confirmação." }, 400);
+    const account = await env.DB.prepare(
+      "SELECT password_hash, password_salt FROM users WHERE id = ?"
+    ).bind(user.id).first();
+    // Conta com senha: exige a senha, para uma sessão aberta esquecida
+    // não apagar a conta de outra pessoa. Conta só-Google confirma
+    // escrevendo EXCLUIR estando logada.
+    if (account && account.password_hash) {
+      const hash = await hashPassword(String(body.password || ""), account.password_salt);
+      if (!timingSafeEqual(hash, account.password_hash))
+        return json({ error: "Senha incorreta. A conta NÃO foi excluída." }, 401);
+    }
+    await ensureAuthTables(env);
+    await ensureRankingTables(env);
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS progress_history (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         user_id TEXT NOT NULL, data TEXT NOT NULL,
+         saved_at TEXT NOT NULL DEFAULT (datetime('now')))`
+    ).run();
+    // Apaga tudo que é do aluno, na ordem das dependências.
+    const deletions = [
+      "DELETE FROM presence WHERE user_id = ?",
+      "DELETE FROM password_resets WHERE user_id = ?",
+      "DELETE FROM progress_history WHERE user_id = ?",
+      "DELETE FROM progress WHERE user_id = ?",
+      "DELETE FROM sessions WHERE user_id = ?",
+      `DELETE FROM ranking_members WHERE user_id = ?
+         OR group_id IN (SELECT id FROM ranking_groups WHERE created_by = ?)`,
+      "DELETE FROM ranking_groups WHERE created_by = ?",
+      "DELETE FROM users WHERE id = ?",
+    ];
+    for (const sql of deletions) {
+      const stmt = env.DB.prepare(sql);
+      await (sql.includes("OR group_id") ? stmt.bind(user.id, user.id) : stmt.bind(user.id)).run();
+    }
+    return json({ ok: true }, 200, {
+      "Set-Cookie": "session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+    });
+  }
+
   // ---------- sala de estudo (presença) ----------
   if (path === "/api/room" && method === "GET") {
     const user = await currentUser(request, env);

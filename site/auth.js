@@ -183,8 +183,14 @@
       statusEl.style.whiteSpace = "nowrap";
       setStatus("✓ salvo");
 
+      var accountBtn = btn("Conta", false);
+      accountBtn.style.marginLeft = "auto";
+      accountBtn.style.minHeight = "2.25rem";
+      accountBtn.style.padding = "6px 12px";
+      accountBtn.addEventListener("click", openAccountModal);
+      bar.appendChild(accountBtn);
+
       var out = btn("Sair", false);
-      out.style.marginLeft = "auto";
       out.style.minHeight = "2.25rem";
       out.style.padding = "6px 12px";
       out.addEventListener("click", function () {
@@ -410,6 +416,157 @@
   }
   window.__renderRoom = toggleRoom;
 
+  /* ---------- minha conta: baixar dados, importar e excluir ---------- */
+
+  function downloadJson(filename, obj) {
+    var blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+
+  function openAccountModal() {
+    var overlay = document.createElement("div");
+    overlay.style.cssText =
+      "position:fixed;inset:0;background:rgba(10,16,32,.55);z-index:9999;" +
+      "display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto";
+    var box = document.createElement("div");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "Minha conta");
+    box.style.cssText =
+      "background:var(--surface,#fff);color:var(--text,#16233f);border-radius:18px;" +
+      "padding:20px;width:100%;max-width:380px;display:grid;gap:10px";
+    box.innerHTML =
+      "<h2 style='margin:0;font-size:18px'>Minha conta</h2>" +
+      "<p style='margin:0;color:var(--dim,#66738c);font-size:14px'>" +
+      escHtml(user ? (user.name || user.email) : "") + " — baixe uma cópia dos seus " +
+      "dados, guarde um backup do progresso ou exclua a conta.</p>";
+
+    var msg = document.createElement("p");
+    msg.setAttribute("aria-live", "polite");
+    msg.style.cssText = "margin:0;font-size:14px;font-weight:700";
+    box.appendChild(msg);
+    function say(text, ok) {
+      msg.style.color = ok ? "var(--green,#16a34a)" : "var(--danger,#dc2626)";
+      msg.textContent = text;
+    }
+
+    var exportBtn = btn("⬇ Baixar meus dados", true);
+    exportBtn.addEventListener("click", function () {
+      fetch("/api/account/export").then(function (r) {
+        if (!r.ok) throw new Error("export");
+        return r.json();
+      }).then(function (data) {
+        downloadJson("rumo-a-faculdade-meus-dados.json", data);
+        say("Arquivo baixado: conta + progresso. Guarde num lugar seguro.", true);
+      }).catch(function () { say("Não consegui baixar agora. Confira a conexão.", false); });
+    });
+    box.appendChild(exportBtn);
+
+    var importBtn = btn("⬆ Importar progresso de um arquivo", false);
+    var fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "application/json,.json";
+    fileInput.style.display = "none";
+    importBtn.addEventListener("click", function () { fileInput.click(); });
+    fileInput.addEventListener("change", function () {
+      var file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      file.text().then(function (text) {
+        var parsed = JSON.parse(text);
+        /* Aceita o arquivo de "Baixar meus dados" ou só o progresso. */
+        var data = parsed && parsed.progress ? parsed.progress : parsed;
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          throw new Error("formato");
+        var clean = {};
+        FIELDS.forEach(function (f) { if (data[f] !== undefined) clean[f] = data[f]; });
+        if (!Object.keys(clean).length) throw new Error("vazio");
+        if (!window.confirm("Importar este progresso? Ele substitui o progresso atual desta conta."))
+          return;
+        progressConflict = false;
+        applyProgress(clean);
+        saveLocalCopy(JSON.stringify(snapshot()));
+        lastSaved = "";
+        saveNow();
+        say("Progresso importado e salvando na nuvem ✓", true);
+      }).catch(function () {
+        say("Esse arquivo não parece um progresso do Rumo à Faculdade.", false);
+      });
+    });
+    box.appendChild(importBtn);
+    box.appendChild(fileInput);
+
+    var danger = document.createElement("div");
+    danger.style.cssText =
+      "border:1px solid var(--danger,#dc2626);border-radius:14px;padding:12px;display:grid;gap:8px";
+    danger.innerHTML =
+      "<strong>Excluir minha conta</strong>" +
+      "<p style='margin:0;font-size:14px;color:var(--dim,#66738c)'>" +
+      "Apaga conta, progresso e histórico para sempre. Baixe seus dados antes. " +
+      "Para confirmar, escreva EXCLUIR" +
+      " e, se sua conta tem senha, informe a senha.</p>";
+    function dangerField(labelText, type, autocomplete) {
+      var wrap = document.createElement("label");
+      wrap.style.cssText = "display:grid;gap:4px;font-weight:700;font-size:14px";
+      wrap.textContent = labelText;
+      var input = document.createElement("input");
+      input.type = type;
+      input.autocomplete = autocomplete;
+      input.style.cssText =
+        "min-height:2.75rem;padding:8px 12px;border-radius:10px;" +
+        "border:1px solid var(--border,#dde3ee);background:transparent;color:inherit";
+      wrap.appendChild(input);
+      danger.appendChild(wrap);
+      return input;
+    }
+    var confirmInput = dangerField("Escreva EXCLUIR para confirmar", "text", "off");
+    var deletePassInput = dangerField("Senha (só se sua conta tem senha)", "password", "current-password");
+    var deleteBtn = btn("Excluir conta para sempre", false);
+    deleteBtn.style.color = "var(--danger,#dc2626)";
+    deleteBtn.style.borderColor = "var(--danger,#dc2626)";
+    deleteBtn.addEventListener("click", function () {
+      if (!window.confirm("Tem certeza? Conta e progresso serão apagados para sempre.")) return;
+      fetch("/api/account/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: confirmInput.value, password: deletePassInput.value })
+      }).then(function (r) {
+        return r.json().then(function (data) {
+          if (!r.ok) throw new Error(data.error || "Não deu certo.");
+          return data;
+        });
+      }).then(function () {
+        try { localStorage.removeItem(LOCAL_KEY); } catch (e) {}
+        user = null;
+        lastSaved = "";
+        progressBase = null;
+        document.body.removeChild(overlay);
+        drawBar();
+        refreshRankingTab(); refreshRoomTab();
+        setStatus("");
+        window.alert("Conta excluída. Seus dados foram apagados do servidor.");
+      }).catch(function (err) { say(err.message, false); });
+    });
+    danger.appendChild(deleteBtn);
+    box.appendChild(danger);
+
+    var closeBtn = btn("Fechar", false);
+    function close() { document.body.removeChild(overlay); }
+    closeBtn.addEventListener("click", close);
+    box.appendChild(closeBtn);
+    overlay.addEventListener("click", function (ev) { if (ev.target === overlay) close(); });
+    overlay.addEventListener("keydown", function (ev) { if (ev.key === "Escape") close(); });
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    exportBtn.focus();
+  }
+
   /* ---------- janela de e-mail e senha ---------- */
 
   function openModal() {
@@ -419,6 +576,9 @@
       "display:flex;align-items:center;justify-content:center;padding:16px";
 
     var box = document.createElement("div");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "Entrar ou criar conta");
     box.style.cssText =
       "background:var(--surface,#fff);color:var(--text,#16233f);border-radius:18px;" +
       "padding:20px;width:100%;max-width:380px;display:grid;gap:10px";
@@ -520,6 +680,9 @@
     });
     overlay.addEventListener("click", function (ev) {
       if (ev.target === overlay) document.body.removeChild(overlay);
+    });
+    overlay.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") document.body.removeChild(overlay);
     });
 
     overlay.appendChild(box);
