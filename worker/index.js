@@ -197,6 +197,115 @@ async function handleApi(request, env, url) {
     });
   }
 
+
+  // ---------- recuperação de senha ----------
+  // Envio configurável: defina RESEND_API_KEY (secret) e RESET_EMAIL_FROM
+  // (ex.: "Rumo à Faculdade <conta@seudominio>") nas variáveis do Cloudflare.
+  // Sem isso, o token é gerado mas nenhum e-mail sai (configured:false).
+  if (path === "/api/auth/forgot" && method === "POST") {
+    const body = await readJson(request);
+    const email = normalizeEmail(body.email);
+    const configured = !!(env.RESEND_API_KEY && env.RESET_EMAIL_FROM);
+    if (validEmail(email)) {
+      const user = await env.DB.prepare(
+        "SELECT id, name FROM users WHERE email = ? AND password_hash IS NOT NULL"
+      ).bind(email).first();
+      if (user) {
+        await ensureAuthTables(env);
+        const token = randomHex(32);
+        await env.DB.prepare(
+          `INSERT INTO password_resets (token_hash, user_id, expires_at)
+           VALUES (?, ?, datetime('now', '+1 hour'))`
+        ).bind(await sha256Hex(token), user.id).run();
+        if (configured) {
+          const link = url.origin + "/site/?reset=" + token;
+          await fetch("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + env.RESEND_API_KEY,
+            },
+            body: JSON.stringify({
+              from: env.RESET_EMAIL_FROM,
+              to: [email],
+              subject: "Rumo à Faculdade — criar uma senha nova",
+              text:
+                "Oi! Pediram uma senha nova para a sua conta no Rumo à Faculdade.\n\n" +
+                "Abra este link em até 1 hora para criar a senha nova:\n" + link + "\n\n" +
+                "Se não foi você, ignore este e-mail: sua senha continua a mesma.",
+            }),
+          }).catch(() => null);
+        }
+      }
+    }
+    // Resposta sempre igual, exista a conta ou não.
+    return json({ ok: true, configured });
+  }
+
+  if (path === "/api/auth/reset" && method === "POST") {
+    const body = await readJson(request);
+    const token = String(body.token || "");
+    const password = String(body.password || "");
+    if (password.length < 8)
+      return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
+    if (!token) return json({ error: "Link inválido. Peça um link novo." }, 400);
+    await ensureAuthTables(env);
+    const row = await env.DB.prepare(
+      `SELECT pr.user_id, u.email, u.name FROM password_resets pr
+       JOIN users u ON u.id = pr.user_id
+       WHERE pr.token_hash = ? AND pr.used_at IS NULL
+         AND pr.expires_at > datetime('now')`
+    ).bind(await sha256Hex(token)).first();
+    if (!row)
+      return json({ error: "Link vencido ou já usado. Peça um link novo." }, 400);
+    const salt = randomHex(16);
+    const hash = await hashPassword(password, salt);
+    await env.DB.prepare(
+      "UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?"
+    ).bind(hash, salt, row.user_id).run();
+    await env.DB.prepare(
+      "UPDATE password_resets SET used_at = datetime('now') WHERE token_hash = ?"
+    ).bind(await sha256Hex(token)).run();
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?")
+      .bind(row.user_id).run();
+    const cookie = await createSession(env, row.user_id);
+    return json({ user: { email: row.email, name: row.name } }, 200, {
+      "Set-Cookie": cookie,
+    });
+  }
+
+  // ---------- sala de estudo (presença) ----------
+  if (path === "/api/room" && method === "GET") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    await ensureAuthTables(env);
+    return json({ people: await roomPeople(env, user.id) });
+  }
+
+  if (path === "/api/room/heartbeat" && method === "POST") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    const body = await readJson(request);
+    const subject = String(body.subject || "estudando").trim().slice(0, 40) || "estudando";
+    await ensureAuthTables(env);
+    await env.DB.prepare(
+      `INSERT INTO presence (user_id, subject, updated_at)
+       VALUES (?, ?, datetime('now'))
+       ON CONFLICT(user_id) DO UPDATE SET subject = excluded.subject,
+         updated_at = excluded.updated_at`
+    ).bind(user.id, subject).run();
+    return json({ people: await roomPeople(env, user.id) });
+  }
+
+  if (path === "/api/room/leave" && method === "POST") {
+    const user = await currentUser(request, env);
+    if (!user) return json({ error: "Faça login primeiro." }, 401);
+    await ensureAuthTables(env);
+    await env.DB.prepare("DELETE FROM presence WHERE user_id = ?")
+      .bind(user.id).run();
+    return json({ ok: true });
+  }
+
   if (path === "/api/ranking" && method === "GET") {
     const user = await currentUser(request, env);
     if (!user) return json({ error: "Faça login primeiro." }, 401);
@@ -248,6 +357,43 @@ async function handleApi(request, env, url) {
   }
 
   return json({ error: "Rota não encontrada." }, 404);
+}
+
+
+// ---------- sala de estudo / recuperação: tabelas criadas sozinhas ----------
+
+async function ensureAuthTables(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS presence (
+       user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+       subject TEXT,
+       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  ).run();
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS password_resets (
+       token_hash TEXT PRIMARY KEY,
+       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       expires_at TEXT NOT NULL,
+       used_at TEXT,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  ).run();
+}
+
+/* Só nome + matéria de quem bateu presença nos últimos 90 segundos. */
+async function roomPeople(env, meId) {
+  const rows = await env.DB.prepare(
+    `SELECT u.id, u.name, u.email, p.subject FROM presence p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.updated_at > datetime('now', '-90 seconds')
+     ORDER BY p.updated_at DESC`
+  ).all();
+  return (rows.results || []).map((m) => ({
+    name: displayName(m),
+    subject: m.subject || "estudando",
+    me: m.id === meId,
+  }));
 }
 
 // ---------- ranking entre amigos ----------

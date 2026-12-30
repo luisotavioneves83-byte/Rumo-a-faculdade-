@@ -14,7 +14,7 @@
   var FIELDS = [
     "course", "avg", "essayTarget", "lang", "checks", "timers",
     "topicEdits", "studyMode", "pomodoroPreset", "errors",
-    "checklist", "checklistCustom", "quiz", "essay", "mocks", "pron"
+    "checklist", "checklistCustom", "quiz", "essay", "mocks", "pron", "official"
   ];
 
   function snapshot() {
@@ -163,7 +163,7 @@
           user = null;
           lastSaved = "";
           drawBar();
-          refreshRankingTab();
+          refreshRankingTab(); refreshRoomTab();
         });
       });
       bar.appendChild(out);
@@ -245,6 +245,139 @@
         "Confira a conexão e abra a aba Ranking de novo.</p>");
     });
   }
+
+
+  /* ---------- sala de estudo: presença + Pomodoro compartilhado ---------- */
+
+  var roomPanel = null;
+  var roomJoined = false;
+  var roomSubject = "Matemática";
+  var roomTimer = null;
+  var roomClock = null;
+  var roomPeople = [];
+  var SUBJECTS = ["Português","Matemática","Biologia","História","Geografia","Física",
+    "Química","Redação","Filosofia","Sociologia","Inglês","Espanhol","Revisão"];
+
+  function refreshRoomTab() {
+    if (typeof S !== "undefined" && S.tab === "sala" && window.__renderRoom)
+      window.__renderRoom();
+  }
+
+  /* Ciclo igual pra todo mundo: 25 min de foco + 5 de pausa,
+     alinhado ao relógio (começa a cada meia hora cheia). */
+  function pomodoroNow() {
+    var cycle = 30 * 60 * 1000;
+    var pos = Date.now() % cycle;
+    var focus = pos < 25 * 60 * 1000;
+    var remain = Math.ceil(((focus ? 25 * 60 * 1000 : cycle) - pos) / 1000);
+    return { focus: focus, remain: remain };
+  }
+  function fmtRemain(sec) {
+    return String(Math.floor(sec / 60)).padStart(2, "0") + ":" +
+      String(sec % 60).padStart(2, "0");
+  }
+
+  function drawRoom() {
+    if (!roomPanel) return;
+    var pomo = pomodoroNow();
+    var html = "<h2 style='margin:0;font-size:17px'>🏫 Sala de estudo</h2>";
+    if (!user) {
+      html += "<p style='margin:0'>Entre na sua conta lá em cima para entrar na sala, " +
+        "ver quem está estudando agora e focar junto no Pomodoro compartilhado. " +
+        "Os outros veem só seu nome e a matéria.</p>";
+      roomPanel.innerHTML = html;
+      return;
+    }
+    html += "<div style='text-align:center;padding:10px;border-radius:14px;background:" +
+      (pomo.focus ? "var(--green-soft,#e3f4e8)" : "var(--amber-soft,#fdf0dd)") + "'>" +
+      "<p style='margin:0;font-weight:800'>" + (pomo.focus ? "🎯 Foco compartilhado" : "☕ Pausa compartilhada") + "</p>" +
+      "<p style='margin:4px 0 0;font-size:40px;font-weight:900' id='room-clock'>" + fmtRemain(pomo.remain) + "</p>" +
+      "<p style='margin:0;color:var(--dim,#66738c);font-size:13px'>25 min de foco + 5 de pausa, " +
+      "no mesmo relógio pra todo mundo na sala.</p></div>";
+    if (!roomJoined) {
+      html += "<label style='display:grid;gap:4px;font-weight:700;font-size:14px'>O que você vai estudar?" +
+        "<select id='room-subject' style='min-height:2.75rem;padding:8px 12px;border-radius:10px;" +
+        "border:1px solid var(--border,#dde3ee);background:transparent;color:inherit'>" +
+        SUBJECTS.map(function (x) {
+          return "<option" + (x === roomSubject ? " selected" : "") + ">" + x + "</option>";
+        }).join("") + "</select></label>";
+    }
+    html += "<button type='button' id='room-toggle' style='min-height:2.75rem;padding:8px 14px;" +
+      "border-radius:999px;font-weight:800;border:0;background:var(--accent,#1b2a4a);" +
+      "color:var(--on-accent,#fff)'>" +
+      (roomJoined ? "Sair da sala" : "▶ Entrar na sala e focar") + "</button>";
+    html += "<h3 style='margin:0;font-size:15px'>Estudando agora (" + roomPeople.length + ")</h3>";
+    if (!roomPeople.length) {
+      html += "<p style='margin:0;color:var(--dim,#66738c)'>" +
+        (roomJoined ? "Carregando quem está na sala…" : "Entre para ver quem está estudando agora.") + "</p>";
+    } else {
+      html += "<ul style='margin:0;padding-left:20px;display:grid;gap:6px'>" +
+        roomPeople.map(function (m) {
+          return "<li" + (m.me ? " style='font-weight:800'" : "") + ">🟢 " + escHtml(m.name) +
+            (m.me ? " (você)" : "") + " — " + escHtml(m.subject || "estudando") + "</li>";
+        }).join("") + "</ul>";
+    }
+    roomPanel.innerHTML = html;
+    var toggle = document.getElementById("room-toggle");
+    if (toggle) toggle.addEventListener("click", function () {
+      if (roomJoined) leaveRoom(); else joinRoom();
+    });
+  }
+
+  function heartbeat() {
+    return fetch("/api/room/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject: roomSubject })
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      roomPeople = res.people || [];
+      drawRoom();
+    }).catch(function () { /* sem conexão: tenta no próximo batimento */ });
+  }
+
+  function joinRoom() {
+    var sel = document.getElementById("room-subject");
+    if (sel) roomSubject = sel.value;
+    roomJoined = true;
+    drawRoom();
+    heartbeat();
+    clearInterval(roomTimer);
+    roomTimer = setInterval(heartbeat, 30000);
+  }
+
+  function leaveRoom() {
+    roomJoined = false;
+    clearInterval(roomTimer);
+    roomPeople = roomPeople.filter(function (m) { return !m.me; });
+    drawRoom();
+    fetch("/api/room/leave", { method: "POST" }).catch(function () {});
+  }
+
+  function toggleRoom() {
+    var root = document.getElementById("room-root");
+    if (!root) return;
+    roomPanel = root;
+    roomPanel.style.cssText =
+      "padding:14px 16px;margin:0 0 12px;border:1px solid var(--border,#dde3ee);" +
+      "border-radius:14px;background:var(--surface,#fff);font-size:14px;display:grid;gap:12px";
+    drawRoom();
+    clearInterval(roomClock);
+    roomClock = setInterval(function () {
+      var el = document.getElementById("room-clock");
+      if (!el) { clearInterval(roomClock); return; }
+      var pomo = pomodoroNow();
+      el.textContent = fmtRemain(pomo.remain);
+      if (pomo.remain >= 25 * 60 - 1 || pomo.remain === 5 * 60) drawRoom();
+    }, 1000);
+    if (user && roomJoined) heartbeat();
+    else if (user) {
+      fetch("/api/room").then(function (r) { return r.json(); }).then(function (res) {
+        roomPeople = res.people || [];
+        drawRoom();
+      }).catch(function () {});
+    }
+  }
+  window.__renderRoom = toggleRoom;
 
   /* ---------- janela de e-mail e senha ---------- */
 
@@ -328,6 +461,27 @@
       });
     }
 
+    var forgotBtn = btn("Esqueci minha senha", false);
+    forgotBtn.style.justifySelf = "start";
+    box.appendChild(forgotBtn);
+    forgotBtn.addEventListener("click", function () {
+      var email = emailInput.value.trim();
+      if (!email) { msg.textContent = "Escreva seu e-mail acima e toque de novo."; emailInput.focus(); return; }
+      msg.textContent = "";
+      fetch("/api/auth/forgot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email })
+      }).then(function (r) { return r.json(); }).then(function (data) {
+        msg.style.color = "var(--green,#16a34a)";
+        msg.textContent = data.configured === false
+          ? "O envio de e-mail ainda não foi configurado neste site. Por enquanto, entre com Google com o mesmo e-mail."
+          : "Se existir conta com esse e-mail, mandamos um link para criar uma senha nova. Confira a caixa de entrada e o spam.";
+      }).catch(function () {
+        msg.textContent = "Não deu certo agora. Confira a conexão e tente de novo.";
+      });
+    });
+
     loginBtn.addEventListener("click", function () { submit("/api/auth/login"); });
     registerBtn.addEventListener("click", function () { submit("/api/auth/register"); });
     closeBtn.addEventListener("click", function () {
@@ -340,6 +494,63 @@
     overlay.appendChild(box);
     document.body.appendChild(overlay);
     emailInput.focus();
+  }
+
+
+  function openResetModal(token) {
+    var overlay = document.createElement("div");
+    overlay.style.cssText =
+      "position:fixed;inset:0;background:rgba(10,16,32,.55);z-index:9999;" +
+      "display:flex;align-items:center;justify-content:center;padding:16px";
+    var box = document.createElement("div");
+    box.style.cssText =
+      "background:var(--surface,#fff);color:var(--text,#16233f);border-radius:18px;" +
+      "padding:20px;width:100%;max-width:380px;display:grid;gap:10px";
+    box.innerHTML = "<h2 style='margin:0;font-size:18px'>Criar senha nova</h2>" +
+      "<p style='margin:0;color:var(--dim,#66738c);font-size:14px'>" +
+      "Escolha uma senha nova (mínimo 8 caracteres). O link vale por 1 hora e só uma vez.</p>";
+    var label = document.createElement("label");
+    label.style.cssText = "display:grid;gap:4px;font-weight:700;font-size:14px";
+    label.textContent = "Senha nova";
+    var input = document.createElement("input");
+    input.type = "password";
+    input.autocomplete = "new-password";
+    input.style.cssText =
+      "min-height:2.75rem;padding:8px 12px;border-radius:10px;" +
+      "border:1px solid var(--border,#dde3ee);background:transparent;color:inherit";
+    label.appendChild(input);
+    box.appendChild(label);
+    var msg = document.createElement("p");
+    msg.style.cssText = "margin:0;font-size:14px;font-weight:700;color:var(--danger,#dc2626)";
+    box.appendChild(msg);
+    var save = btn("Salvar senha nova e entrar", true);
+    box.appendChild(save);
+    var close = btn("Fechar", false);
+    box.appendChild(close);
+    close.addEventListener("click", function () { document.body.removeChild(overlay); });
+    save.addEventListener("click", function () {
+      fetch("/api/auth/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token, password: input.value })
+      }).then(function (r) {
+        return r.json().then(function (data) {
+          if (!r.ok) throw new Error(data.error || "Não deu certo. Peça um link novo.");
+          return data;
+        });
+      }).then(function (data) {
+        user = data.user;
+        document.body.removeChild(overlay);
+        history.replaceState(null, "", window.location.pathname);
+        drawBar();
+        refreshRankingTab();
+        refreshRoomTab();
+        loadProgress();
+      }).catch(function (err) { msg.textContent = err.message; });
+    });
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    input.focus();
   }
 
   /* ---------- início ---------- */
@@ -362,6 +573,8 @@
 
   function init() {
     buildBar();
+    var resetToken = new URLSearchParams(window.location.search).get("reset");
+    if (resetToken) openResetModal(resetToken);
     if (new URLSearchParams(window.location.search).get("login") === "erro") {
       setStatus("");
       var warn = document.createElement("span");
