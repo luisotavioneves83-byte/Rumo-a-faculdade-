@@ -9,6 +9,9 @@
   var lastSaved = "";
   var saveTimer = null;
   var loading = false;
+  var progressBase = null; /* versão do servidor que esta aba leu */
+  var progressConflict = false;
+  var LOCAL_KEY = "rumo-progresso-local-v1";
 
   /* Campos do estado S que são progresso de verdade (o resto é tela). */
   var FIELDS = [
@@ -34,6 +37,18 @@
     return out;
   }
 
+  /* Cópia local neste aparelho: fechar a página deslogado não perde tudo.
+     A nuvem continua sendo a fonte oficial quando há login. */
+  function saveLocalCopy(text) {
+    try { localStorage.setItem(LOCAL_KEY, text); } catch (e) {}
+  }
+  function readLocalCopy() {
+    try {
+      var raw = localStorage.getItem(LOCAL_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
   function applyProgress(data) {
     if (!data || typeof S === "undefined") return;
     loading = true;
@@ -46,7 +61,10 @@
   }
 
   function scheduleSave() {
-    if (!user || loading) return;
+    if (loading) return;
+    var snap = snapshot();
+    if (snap) saveLocalCopy(JSON.stringify(snap));
+    if (!user || progressConflict) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 1500);
   }
@@ -58,14 +76,27 @@
     var text = JSON.stringify(data);
     if (text === lastSaved) return Promise.resolve();
     setStatus("Salvando…");
+    var headers = { "Content-Type": "application/json" };
+    if (progressBase !== null) headers["X-Progress-Base"] = progressBase;
     return fetch("/api/progress", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: headers,
       body: text,
       keepalive: true
     }).then(function (r) {
+      if (r.status === 409) {
+        /* Outro aparelho salvou mais novo: não sobrescrever nem ficar
+           tentando. A cópia local fica guardada neste aparelho. */
+        progressConflict = true;
+        setStatus("⚠️ progresso mais novo em outro aparelho — recarregue a página");
+        return null;
+      }
       if (!r.ok) throw new Error("save");
+      return r.json().catch(function () { return {}; });
+    }).then(function (res) {
+      if (progressConflict) return;
       lastSaved = text;
+      if (res && res.updated_at) progressBase = res.updated_at;
       setStatus("✓ salvo");
     }).catch(function () {
       setStatus("sem conexão…");
@@ -559,11 +590,14 @@
     return fetch("/api/progress")
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (res) {
+        progressConflict = false;
         if (res && res.data) {
+          progressBase = res.updated_at || "none";
           applyProgress(res.data);
           setStatus("✓ salvo");
         } else {
           /* Conta nova: sobe o que já estiver na tela. */
+          progressBase = "none";
           lastSaved = "";
           saveNow();
         }
@@ -589,6 +623,10 @@
         drawBar();
         refreshRankingTab();
         if (user) loadProgress();
+        else {
+          var local = readLocalCopy();
+          if (local) applyProgress(local);
+        }
       })
       .catch(function () { /* site aberto fora do Cloudflare: sem login */ });
   }

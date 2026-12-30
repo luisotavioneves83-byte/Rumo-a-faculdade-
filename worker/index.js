@@ -60,6 +60,8 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/auth/register" && method === "POST") {
+    if (await rateLimited(request, env, "register"))
+      return json({ error: "Muitas tentativas. Aguarde alguns minutos e tente de novo." }, 429);
     const body = await readJson(request);
     const email = normalizeEmail(body.email);
     const password = String(body.password || "");
@@ -71,29 +73,31 @@ async function handleApi(request, env, url) {
     const existing = await env.DB.prepare(
       "SELECT id, password_hash FROM users WHERE email = ?"
     ).bind(email).first();
-    if (existing && existing.password_hash)
-      return json({ error: "Já existe conta com esse e-mail. Faça login." }, 409);
+    // SEGURANÇA: nunca acrescentar senha a conta existente pelo cadastro
+    // público. Conta criada pelo Google (sem senha) só ganha senha depois
+    // de login com Google ou pelo link enviado ao e-mail (esqueci a senha),
+    // que prova que a pessoa é dona do e-mail. Sem isso, quem soubesse o
+    // e-mail de um aluno tomaria a conta dele.
+    if (existing)
+      return json({
+        error: existing.password_hash
+          ? "Já existe conta com esse e-mail. Faça login."
+          : "Já existe conta com esse e-mail (criada com Google). Entre com Google ou use 'Esqueci minha senha' para criar uma senha pelo link do e-mail.",
+      }, 409);
 
     const salt = randomHex(16);
     const hash = await hashPassword(password, salt);
-    let userId;
-    if (existing) {
-      // Conta criada antes pelo Google: só acrescenta a senha.
-      userId = existing.id;
-      await env.DB.prepare(
-        "UPDATE users SET password_hash = ?, password_salt = ?, name = COALESCE(name, ?) WHERE id = ?"
-      ).bind(hash, salt, name, userId).run();
-    } else {
-      userId = crypto.randomUUID();
-      await env.DB.prepare(
-        "INSERT INTO users (id, email, name, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)"
-      ).bind(userId, email, name, hash, salt).run();
-    }
+    const userId = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO users (id, email, name, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)"
+    ).bind(userId, email, name, hash, salt).run();
     const cookie = await createSession(env, userId);
     return json({ user: { email, name } }, 201, { "Set-Cookie": cookie });
   }
 
   if (path === "/api/auth/login" && method === "POST") {
+    if (await rateLimited(request, env, "login"))
+      return json({ error: "Muitas tentativas. Aguarde alguns minutos e tente de novo." }, 429);
     const body = await readJson(request);
     const email = normalizeEmail(body.email);
     const password = String(body.password || "");
@@ -203,12 +207,14 @@ async function handleApi(request, env, url) {
   // (ex.: "Rumo à Faculdade <conta@seudominio>") nas variáveis do Cloudflare.
   // Sem isso, o token é gerado mas nenhum e-mail sai (configured:false).
   if (path === "/api/auth/forgot" && method === "POST") {
+    if (await rateLimited(request, env, "forgot"))
+      return json({ ok: true, configured: !!(env.RESEND_API_KEY && env.RESET_EMAIL_FROM) });
     const body = await readJson(request);
     const email = normalizeEmail(body.email);
     const configured = !!(env.RESEND_API_KEY && env.RESET_EMAIL_FROM);
     if (validEmail(email)) {
       const user = await env.DB.prepare(
-        "SELECT id, name FROM users WHERE email = ? AND password_hash IS NOT NULL"
+        "SELECT id, name FROM users WHERE email = ?"
       ).bind(email).first();
       if (user) {
         await ensureAuthTables(env);
@@ -348,12 +354,51 @@ async function handleApi(request, env, url) {
     try { data = JSON.parse(text); } catch { return json({ error: "JSON inválido." }, 400); }
     if (!data || typeof data !== "object" || Array.isArray(data))
       return json({ error: "Formato inválido." }, 400);
+    // Proteção contra sobrescrita por aparelho/aba velha: o cliente manda
+    // a versão que ele leu (X-Progress-Base). Se o servidor já tem versão
+    // mais nova, recusa com 409 em vez de apagar o progresso novo.
+    // Cliente antigo sem o cabeçalho continua salvando (compatibilidade).
+    const base = request.headers.get("X-Progress-Base");
+    const current = await env.DB.prepare(
+      "SELECT data, updated_at FROM progress WHERE user_id = ?"
+    ).bind(user.id).first();
+    if (base !== null) {
+      const currentVersion = current ? current.updated_at : "none";
+      if (base !== currentVersion)
+        return json({
+          error: "Seu progresso foi atualizado em outro aparelho. Recarregue a página para ver a versão mais nova antes de continuar.",
+          conflict: true,
+          updated_at: current ? current.updated_at : null,
+        }, 409);
+    }
+    // Backup da versão anterior (últimas 10) antes de sobrescrever.
+    if (current) {
+      try {
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS progress_history (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             user_id TEXT NOT NULL, data TEXT NOT NULL,
+             saved_at TEXT NOT NULL DEFAULT (datetime('now')))`
+        ).run();
+        await env.DB.prepare(
+          "INSERT INTO progress_history (user_id, data) VALUES (?, ?)"
+        ).bind(user.id, current.data).run();
+        await env.DB.prepare(
+          `DELETE FROM progress_history WHERE user_id = ? AND id NOT IN
+             (SELECT id FROM progress_history WHERE user_id = ?
+              ORDER BY id DESC LIMIT 10)`
+        ).bind(user.id, user.id).run();
+      } catch { /* backup falhar não pode impedir salvar */ }
+    }
     await env.DB.prepare(
       `INSERT INTO progress (user_id, data, updated_at)
        VALUES (?, ?, datetime('now'))
        ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
     ).bind(user.id, JSON.stringify(data)).run();
-    return json({ ok: true });
+    const saved = await env.DB.prepare(
+      "SELECT updated_at FROM progress WHERE user_id = ?"
+    ).bind(user.id).first();
+    return json({ ok: true, updated_at: saved ? saved.updated_at : null });
   }
 
   return json({ error: "Rota não encontrada." }, 404);
@@ -420,7 +465,8 @@ async function ensureRankingTables(env) {
 
 function displayName(user) {
   if (user.name) return user.name;
-  return String(user.email || "Estudante").split("@")[0];
+  // Sem nome definido, NÃO mostrar pedaço do e-mail no ranking/sala.
+  return "Estudante";
 }
 
 function randomCode(length) {
@@ -470,6 +516,35 @@ function weeklyScore(dataText) {
   return { minutes: Math.floor(seconds / 60), checks, langXp };
 }
 
+
+// ---------- limite de tentativas (anti força bruta / spam) ----------
+// Conta tentativas por IP+rota nos últimos 15 minutos no D1.
+// Limite generoso para uso normal (30/15min); barra robô.
+async function rateLimited(request, env, route) {
+  try {
+    const ip = request.headers.get("CF-Connecting-IP") || "sem-ip";
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS auth_attempts (
+         ip TEXT NOT NULL, route TEXT NOT NULL,
+         created_at TEXT NOT NULL DEFAULT (datetime('now')))`
+    ).run();
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM auth_attempts
+       WHERE ip = ? AND route = ? AND created_at > datetime('now', '-15 minutes')`
+    ).bind(ip, route).first();
+    await env.DB.prepare(
+      "INSERT INTO auth_attempts (ip, route) VALUES (?, ?)"
+    ).bind(ip, route).run();
+    // Limpeza leve de registros velhos (mantém a tabela pequena).
+    await env.DB.prepare(
+      "DELETE FROM auth_attempts WHERE created_at < datetime('now', '-1 day')"
+    ).run();
+    return row && row.n >= 30;
+  } catch {
+    return false; // se a tabela falhar, não tranca o login de ninguém
+  }
+}
+
 // ---------- sessões ----------
 
 async function createSession(env, userId) {
@@ -505,7 +580,13 @@ function publicUser(user) {
 function json(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "same-origin",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    },
   });
 }
 

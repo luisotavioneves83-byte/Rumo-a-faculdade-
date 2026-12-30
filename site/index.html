@@ -4,9 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:,">
-<title>Porcentagem de Estudos · ENEM 2027</title>
-<meta name="description" content="Aplicativo para acompanhar a porcentagem de estudos do ENEM 2027, com acertos nas questões por matéria e horas de estudo cumpridas na semana.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1b2a4a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rumo à Faculdade">
+<title>Rumo à Faculdade · ENEM 2027</title>
+<meta name="description" content="Rumo à Faculdade: plano de estudos para o ENEM 2027 com 160 aulas em PDF, cronômetro, caderno de erros, treino de linguagens, simulado e progresso salvo na nuvem.">
+<link rel="canonical" href="https://rumo-a-faculdade.rumofaculdade.workers.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rumo à Faculdade">
+<meta property="og:title" content="Rumo à Faculdade · ENEM 2027">
+<meta property="og:description" content="Plano de estudos para o ENEM 2027 com 160 aulas, cronômetro, caderno de erros, linguagens, simulado e ranking da semana.">
+<meta property="og:url" content="https://rumo-a-faculdade.rumofaculdade.workers.dev/">
+<meta property="og:locale" content="pt_BR">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Rumo à Faculdade · ENEM 2027">
+<meta name="twitter:description" content="Plano de estudos para o ENEM 2027 com aulas, cronômetro, caderno de erros e progresso na nuvem.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&display=swap" rel="stylesheet">
@@ -14,6 +29,8 @@
 :root{color-scheme:light dark;--bg:#f7f8fa;--surface:#fff;--text:#16233f;--dim:#66738c;--border:#dde3ee;--accent:#1b2a4a;--on-accent:#fff;--green:#16a34a;--green-soft:#e3f4e8;--green-track:#b9e2c6;--amber:#d97706;--amber-soft:#fdf0dd;--amber-track:#f2d5a4;--danger:#dc2626;--danger-soft:#fde8e8;--radius:18px}
 @media(prefers-color-scheme:dark){:root{--bg:#0d1424;--surface:#16203a;--text:#eef2fb;--dim:#9aa7c2;--border:#263356;--accent:#8fb0ff;--on-accent:#0d1424;--green:#4ade80;--green-soft:#14301f;--green-track:#1f4d30;--amber:#fbbf24;--amber-soft:#3a2a0d;--amber-track:#5f4517;--danger:#f87171;--danger-soft:#3d1616}}
 *{box-sizing:border-box}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:6px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 body{margin:0;background:var(--bg);color:var(--text);font-family:"Archivo",system-ui,sans-serif;line-height:1.45}
 button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0}
